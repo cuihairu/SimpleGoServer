@@ -40,8 +40,8 @@
 - [x] AUDIT-5-12 [P2] AddConn 的安全性注释陈述假不变量, 其后存在窄 fd 泄漏窗 — `b8afc58`，AddConn 注释改为真（循环还有 registry-gate 拒绝这条不经 ctx.Done 的出口）；拒绝分支改为 park 在 `<-w.ctx.Done()` 后再做一次 closePending 再 return——CloseAll 与 cancel 之间落队的在途 AddConn（re-check 见 ctx 仍存活、返回 nil）由第二次 sweep 收割，不再滞留 newCh 成为无主 fd；更新 TestWorkerRunClosesConnReceivedAfterCloseAll 到新契约（拒绝后等首扫完成→落队 straggler→cancel→断言 Run 返回且 straggler 被关闭——原"拒绝即返回"断言正是泄漏窗成因，属审计授权的行为变更，新断言更强）；变异验证：去掉 park+二扫后测试 FAIL（`a conn queued in the sweep-to-cancel gap must be reaped, not stranded`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2486/2486）、gosec 0 告警
   - 证据:`pkg/reactor/worker.go:239-252`（拒绝分支 park+二扫）、`pkg/reactor/worker.go:186-193`（改真的注释）、`pkg/reactor/coverage_edge_test.go:311-336`（straggler 时序）
 
-- [ ] AUDIT-5-13 [P2] numWorkers 语义/注释矛盾 + 双处实现的漂移风险
-  - 证据:`pkg/reactor/worker.go:56-58`
+- [x] AUDIT-5-13 [P2] numWorkers 语义/注释矛盾 + 双处实现的漂移风险 — `d4def3d`，① NewWorkerGroup 删除内联归一化、改调 `GetNumWorkers()`（规则单实现，doc 注释写明真实语义：multicore 强制每核一个 worker、显式值被忽略；1..NumCPU 之外一律钳回 NumCPU，含 0）；② config.example.yml:8-9 注释改为真（原文"上限/压回"与实际相反：multicore=true 时用户设小也强制拉满；键数不变，main_test 双向钉死不受影响）；③ NewReactor 改经 `GetListener()` 取监听地址使默认值可达——并发现默认值本身双重损坏：裸 `127.0.0.1:8080` 过不了 NewReactor 的 `url.Parse`（`first path segment cannot contain colon`），默认值与空值回退均改为 `tcp://127.0.0.1:8080`（语义行为未变，仅修损坏）；新增 TestNewWorkerGroupWorkerCount（3 子用例钉死消费端规则）、TestNewReactorResolvesEmptyListenerThroughGetListener（8080 被占则 Skip）；变异验证：NewWorkerGroup 跳过 GetNumWorkers → 3 子用例全 FAIL；NewReactor 退回裸读 Listener → 空值测试 FAIL；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2485/2485）、gosec 0 告警
+  - 证据:`pkg/reactor/worker.go:59`（单一实现）、`pkg/reactor/options.go:39-50`（规则注释）、`pkg/reactor/reactor.go:54`（GetListener 接线）、`pkg/reactor/worker_group_test.go:15-66`、`config.example.yml:8-9`
 
 - [ ] AUDIT-5-14 [P2] `WithDefaultPipeline` 的异常处理只记日志不关连接 — 与内置 TailHeader 行为相悖, 由初始化器选择决定
 
