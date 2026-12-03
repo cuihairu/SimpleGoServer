@@ -1,5 +1,52 @@
 # TODO
 
+## 对抗审查发现(2026-12-03)
+
+> 2026-12-03 外部对抗审查(只读,结论:需返工)。逐条带 file:line 证据;报告在旗舰 scratch `audit-reports/SimpleGoServer.md`。
+
+- [ ] AUDIT-5-7 [P1] 注释语言铁律 FAIL(pkg/proto/frame.go:8-16 + pkg/reactor/options.go:9,9 行中文注释)
+
+- [ ] AUDIT-5-1 [P1] proto.Client 并发 Call 的写超时被另一调用者的收尾清除竞争擦除 → 挂死
+  - 证据:`pkg/proto/client.go:335-348`
+
+- [ ] AUDIT-5-2 [P1] 服务端响应写路径完全没有写超时: 停止读的客户端可永久钉死 handler goroutine + fd
+  - 证据:`pkg/reactor/worker.go:314-318`
+
+- [ ] AUDIT-5-3 [P1] AsyncFuture 正常完成不释放派生 context → 执行器内存无界增长
+  - 证据:`internal/executor/async_future.go:22-49`
+
+- [ ] AUDIT-5-4 [P1] WeightedRoundRobinBalancer 活权重漂移 + Unregister 可使 totalWeight=0 → Next 取模零 panic
+
+- [ ] AUDIT-5-5 [P1] IPHashingBalancer 虚节点哈希碰撞无处理 → 注销一个后端后 Next 永久返回零值(nil)且 nil error
+
+- [ ] AUDIT-5-6 [P1] 文档锚点系统性漂移 + architecture.md:8 "every anchor below still resolves" 失实
+
+- [ ] AUDIT-5-8 [P2] `AddFirst(a, b)` 参数序与 `AddLast(a, b)` 相反, 且无文档无测试
+  - 证据:`pkg/handler/linked_pipeline.go:94-102`
+
+- [ ] AUDIT-5-9 [P2] panic 恢复不对称: 只有 `NodeContext.Write` 有 recover; `FireWrite` 与跨 goroutine `ctx.Write` 是进程杀手
+  - 证据:`pkg/handler/node_context.go:51-56` `pkg/utils/assert.go:3-7`
+
+- [ ] AUDIT-5-10 [P2] `utils.AssertWriteLength` 的 length 参数是死参数 — 声称的短写防护不存在
+  - 证据:`pkg/utils/assert.go:3-7`
+
+- [ ] AUDIT-5-11 [P2] `Reactor.Stop()` 是半程关机: 不 CloseAll、不等待 handler → IdleTimeout=0 时 handler+fd 永久泄漏且静默
+  - 证据:`pkg/reactor/reactor.go:232-238`
+
+- [ ] AUDIT-5-12 [P2] AddConn 的安全性注释陈述假不变量, 其后存在窄 fd 泄漏窗
+  - 证据:`pkg/reactor/worker.go:181-184`
+
+- [ ] AUDIT-5-13 [P2] numWorkers 语义/注释矛盾 + 双处实现的漂移风险
+  - 证据:`pkg/reactor/worker.go:56-58`
+
+- [ ] AUDIT-5-14 [P2] `WithDefaultPipeline` 的异常处理只记日志不关连接 — 与内置 TailHeader 行为相悖, 由初始化器选择决定
+
+- [ ] AUDIT-5-15 [P2] 协议服务器信任模型未文档化: 无鉴权/无 TLS/明文 bearer 令牌/熵回退可预测令牌
+  - 证据:`pkg/proto/protocol.go:289-297`
+
+- [ ] AUDIT-5-16 [P2] 攻击者可控的无界服务器状态: topic 洪泛与 O(sessions×topics) 放大
+  - 证据:`pkg/proto/protocol.go:668-731` `pkg/utils/graceful.go:60-62` `pkg/reactor/worker.go:55`
+
 > 需求清单：一条一句。完成项保留一行证据（commit + 测试数）。
 
 ## KV HTTP 服务（http-service/）
