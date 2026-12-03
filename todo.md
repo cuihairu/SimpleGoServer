@@ -24,8 +24,8 @@
 - [x] AUDIT-5-6 [P1] 文档锚点系统性漂移 + architecture.md:8 "every anchor below still resolves" 失实 — 427fea9，机械重定位而非照抄审查报告的行号（报告基于 cc3f241，其后 5-1~5-5 修复又移动了行）：提取 architecture/glossary 双语 4 文件全部 97 个 file:line 锚点逐条 sed 回读判定，uniform 映射 29 组 + 语境化替换（worker.go:263 双义→Load:267/Count:261，glossary:52 双义→Registry:127/adaptive 默认:67，client.go:266 双义→struct:47/KeepAlive:256）；漂移修复含 FrameCodec:1002/HandleRead:1049/HandleWrite:1079、ProtocolHandler:87/HandleRead:329/Publish:845、session:190/TTL:198/attachSession:474、replay cache:117/122/591、Client:47/KeepAlive:256/Close:461、resilient watch:444/reconnectLoop:466、frame HeaderSize:46、pool 空行锚点 pool.go:10→payloadClasses:36、strictHello 12→13（5-2 插键位移）、main.go:86→bindFlags:107；architecture.md:8 失实声明改为 `4b7191b`（锚点重定位，2026-12-03）如实口径；architecture.md:38 陈旧函数名 echoInitializer→Initializer（demo.go:33 实名，中英同步）；尾部空行/无关内容锚点扫描归零；pnpm check:links 通过；后续 5-8~5-16 代码修复若再移动被锚文件，收尾时重跑同款脚本复核
   - 证据:`docs/architecture.md:8`、`docs/glossary.md:20-26`（重定位后的证据列）
 
-- [ ] AUDIT-5-8 [P2] `AddFirst(a, b)` 参数序与 `AddLast(a, b)` 相反, 且无文档无测试
-  - 证据:`pkg/handler/linked_pipeline.go:94-102`
+- [x] AUDIT-5-8 [P2] `AddFirst(a, b)` 参数序与 `AddLast(a, b)` 相反, 且无文档无测试 — `7375445`，AddFirst 改为倒序遍历使参数序与 AddLast 镜像一致（head→a→b），AddHandler(0,...) 经委托继承修复；接口文档（pipeline.go:7-8）补语义说明；新增 TestAddFirstKeepsArgumentOrder（IndexOf 结构断言）+ TestAddFirstPropagationOrder（FireRead 行为断言，覆盖 AddFirst 与 AddHandler(0) 两条路径，即镜像 parity）；变异验证：恢复正向遍历后两测试均 FAIL（`IndexOf(a) = 2, want 1` / `inbound order = [b a]`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2472/2472）、gosec 0 告警
+  - 证据:`pkg/handler/linked_pipeline.go:94-106`（倒序遍历+注释）、`pkg/handler/pipeline.go:7-9`（接口文档）、`pkg/handler/pipeline_test.go:146-192`（两个新测试）
 
 - [ ] AUDIT-5-9 [P2] panic 恢复不对称: 只有 `NodeContext.Write` 有 recover; `FireWrite` 与跨 goroutine `ctx.Write` 是进程杀手
   - 证据:`pkg/handler/node_context.go:51-56` `pkg/utils/assert.go:3-7`
