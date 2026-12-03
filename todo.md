@@ -27,8 +27,8 @@
 - [x] AUDIT-5-8 [P2] `AddFirst(a, b)` 参数序与 `AddLast(a, b)` 相反, 且无文档无测试 — `7375445`，AddFirst 改为倒序遍历使参数序与 AddLast 镜像一致（head→a→b），AddHandler(0,...) 经委托继承修复；接口文档（pipeline.go:7-8）补语义说明；新增 TestAddFirstKeepsArgumentOrder（IndexOf 结构断言）+ TestAddFirstPropagationOrder（FireRead 行为断言，覆盖 AddFirst 与 AddHandler(0) 两条路径，即镜像 parity）；变异验证：恢复正向遍历后两测试均 FAIL（`IndexOf(a) = 2, want 1` / `inbound order = [b a]`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2472/2472）、gosec 0 告警
   - 证据:`pkg/handler/linked_pipeline.go:94-106`（倒序遍历+注释）、`pkg/handler/pipeline.go:7-9`（接口文档）、`pkg/handler/pipeline_test.go:146-192`（两个新测试）
 
-- [ ] AUDIT-5-9 [P2] panic 恢复不对称: 只有 `NodeContext.Write` 有 recover; `FireWrite` 与跨 goroutine `ctx.Write` 是进程杀手
-  - 证据:`pkg/handler/node_context.go:51-56` `pkg/utils/assert.go:3-7`
+- [x] AUDIT-5-9 [P2] panic 恢复不对称: 只有 `NodeContext.Write` 有 recover; `FireWrite` 与跨 goroutine `ctx.Write` 是进程杀手 — `1fd61c0`，在写边界 `NodeContext.HandleWrite`（FireWrite 与 Write 遍历的共同落点）补齐与 Write 相同的 recover→FireException 转换，跨 goroutine 调用者不再被 handler panic 杀进程；pipeline.go FireWrite 接口补契约文档；更新 TestHeadHandlerWriteMessageTypes 末段（原断言"未支持类型 panic 必须逃逸"——正是本条指出的 API 隐患，改为断言不逃逸 + 异常事件触发 + 尾部默认处理关闭 conn，peer 读到 EOF）；新增 TestFireWriteRecoversHandlerPanic、TestHandleWriteRecoversHandlerPanic（中链节点直调路径）；变异验证：删除 HandleWrite 的 recover 后 `panic: boom from outbound [recovered, repanicked]` 逃逸致测试 FAIL；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2475/2475）、gosec 0 告警
+  - 证据:`pkg/handler/node_context.go:111-125`（HandleWrite recover 边界）、`pkg/handler/pipeline.go:33-36`（FireWrite 契约）、`pkg/handler/pipeline_test.go:327-368`、`pkg/handler/propagation_test.go:246-263`
 
 - [ ] AUDIT-5-10 [P2] `utils.AssertWriteLength` 的 length 参数是死参数 — 声称的短写防护不存在
   - 证据:`pkg/utils/assert.go:3-7`
