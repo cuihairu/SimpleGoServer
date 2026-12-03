@@ -18,7 +18,8 @@
 - [x] AUDIT-5-4 [P1] WeightedRoundRobinBalancer 活权重漂移 + Unregister 可使 totalWeight=0 → Next 取模零 panic — 87350ca，新增 weights map[id]快照（Next 走查 / Register 增量 / Unregister 扣减只读快照，绝不读 live Weight()），镜像 weighted_random 的既有快照先例；Next 加 totalWeight<=0 拒绝守卫（公开 API 不可达，白盒构造覆盖并防未来改坏）；变异验证：Unregister 改扣 live → 漂移测试 totalWeight=0 FAIL，Next 改走 live → 负漂移测试 b 0/6000 FAIL；新增 TestWeightedRoundRobinUnregisterAfterDriftDoesNotPanic / NegativeDriftNotPinned / ReregisterAfterDrift / GuardsBrokenBookkeeping，旧 FallsBackOnDecayedWeights 改写为 IgnoresExternalDecay（钉住注册期分配不变）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2462/2462）、gosec 0 告警
   - 证据:`internal/balancer/weighted_round_robin.go:20`（快照）、`:48`（守卫）、`:66-109`（Register/Unregister 算术）
 
-- [ ] AUDIT-5-5 [P1] IPHashingBalancer 虚节点哈希碰撞无处理 → 注销一个后端后 Next 永久返回零值(nil)且 nil error
+- [x] AUDIT-5-5 [P1] IPHashingBalancer 虚节点哈希碰撞无处理 → 注销一个后端后 Next 永久返回零值(nil)且 nil error — 63eeab1，三重修：① replicaKey 改长度前缀 `len(id):id:i`（"x"+10 与 "x1"+0 不再拼出同一 key）；② Register 碰撞探测而非覆盖（占用即 `#` 重探，circle 与 sortedHashList 严格一对一，新增 vnodeKeys[id] 记录实际落环的 key，Unregister 按 recorded keys 精确回放清除，不再重算探测序列）；③ Next 对缺失映射沿环前走并兜底报错，绝不返回零值 backend+nil error；新增 6 个测试（一对一不变量/邻接 id 族/注销后存活环/探测不偷占/replicaKey 格式钉死/白盒不可解析环拒绝），变异验证：合成的旧行为变异体（歧义 key+覆盖）→ 邻接 id、注销存活、key 格式 3 测齐 FAIL，去探测变异体 → 探测测试 FAIL，去前走变异体 → 白盒拒绝测试 FAIL；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2472/2472）、gosec 0 告警
+  - 证据:`internal/balancer/ip_hashing.go:25`（vnodeKeys）、`:42-72`（Next 前走）、`:75-132`（Register 探测/Unregister 回放）
 
 - [ ] AUDIT-5-6 [P1] 文档锚点系统性漂移 + architecture.md:8 "every anchor below still resolves" 失实
 
