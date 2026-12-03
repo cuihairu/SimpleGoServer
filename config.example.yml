@@ -9,4 +9,5 @@ server:
   numWorkers: 10         # worker count cap (values above the CPU core count are clamped; CLI flag is --workers)
   lockThread: true       # workers lock their OS thread
   idleTimeout: 90s       # idle-connection reaping (0 disables; any received frame renews it)
+  writeTimeout: 10s      # bound a single outbound write, dropping clients that stop reading (0 disables)
   strictHello: false     # require HELLO as the first frame (strict handshake)

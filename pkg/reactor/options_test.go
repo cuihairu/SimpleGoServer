@@ -3,6 +3,7 @@ package reactor
 import (
 	"runtime"
 	"testing"
+	"time"
 )
 
 // TestServerOptionsDefaults pins the accessor normalization: invalid or
@@ -44,5 +45,17 @@ func TestServerOptionsDefaults(t *testing.T) {
 	o.LockThread = true
 	if !o.GetMulticore() || !o.GetLockThread() {
 		t.Fatal("accessors must report the set flags")
+	}
+
+	if got := o.GetWriteTimeout(); got != 0 {
+		t.Fatalf("GetWriteTimeout() = %v, want 0 (disabled) on fresh options", got)
+	}
+	o.IdleTimeout = 90 * time.Second
+	o.WriteTimeout = 10 * time.Second
+	if got := o.GetWriteTimeout(); got != 10*time.Second {
+		t.Fatalf("GetWriteTimeout() = %v, want the explicit 10s", got)
+	}
+	if got := o.GetIdleTimeout(); got != 90*time.Second {
+		t.Fatalf("GetIdleTimeout() = %v, want the explicit 90s", got)
 	}
 }

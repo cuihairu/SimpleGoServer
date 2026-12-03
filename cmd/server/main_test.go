@@ -175,6 +175,7 @@ func TestConfigExampleKeysMatchBindings(t *testing.T) {
 		"server.numWorkers",
 		"server.lockThread",
 		"server.idleTimeout",
+		"server.writeTimeout",
 		"server.strictHello",
 	}
 	for _, key := range want {

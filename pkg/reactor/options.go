@@ -17,6 +17,14 @@ type ServerOptions struct {
 	// transfer one frame, or slow but healthy transfers get cut mid-frame.
 	// Zero (the default) disables idle reaping.
 	IdleTimeout time.Duration
+	// WriteTimeout bounds a single outbound write on the connection: a
+	// client that stops reading fills the kernel send buffer and parks the
+	// socket write forever — and with IdleTimeout at zero (the default) no
+	// read-side reaping exists either, so the handler goroutine and the fd
+	// stay pinned for the connection's whole lifetime. Any received frame
+	// is irrelevant here: the handler is parked inside a write, not a read.
+	// Zero (the default) disables the bound, mirroring IdleTimeout.
+	WriteTimeout time.Duration
 }
 
 func NewServerOptions() *ServerOptions {
@@ -52,4 +60,8 @@ func (o *ServerOptions) GetMulticore() bool {
 
 func (o *ServerOptions) GetIdleTimeout() time.Duration {
 	return o.IdleTimeout
+}
+
+func (o *ServerOptions) GetWriteTimeout() time.Duration {
+	return o.WriteTimeout
 }

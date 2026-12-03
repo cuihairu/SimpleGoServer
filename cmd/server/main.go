@@ -17,11 +17,12 @@ func runServer() {
 	demo.RequireHello(viper.GetBool("server.strictHello"))
 	addr := fmt.Sprintf("%s://%s:%d", viper.GetString("server.network"), viper.GetString("server.host"), viper.GetInt("server.port"))
 	options := &reactor.ServerOptions{
-		Multicore:   viper.GetBool("server.multicore"),
-		NumWorkers:  viper.GetInt("server.numWorkers"),
-		Listener:    addr,
-		LockThread:  viper.GetBool("server.lockThread"),
-		IdleTimeout: viper.GetDuration("server.idleTimeout"),
+		Multicore:    viper.GetBool("server.multicore"),
+		NumWorkers:   viper.GetInt("server.numWorkers"),
+		Listener:     addr,
+		LockThread:   viper.GetBool("server.lockThread"),
+		IdleTimeout:  viper.GetDuration("server.idleTimeout"),
+		WriteTimeout: viper.GetDuration("server.writeTimeout"),
 	}
 	newReactor, err := reactor.NewReactor(options, nil, nil, demo.Initializer, nil)
 	if err != nil {
@@ -70,15 +71,16 @@ func initConfig() {
 var osExit = os.Exit
 
 var (
-	cfgFile     string
-	host        string
-	port        int
-	network     string
-	multicore   bool
-	numWorkers  int
-	lockThread  bool
-	idleTime    time.Duration
-	strictHello bool
+	cfgFile      string
+	host         string
+	port         int
+	network      string
+	multicore    bool
+	numWorkers   int
+	lockThread   bool
+	idleTime     time.Duration
+	writeTimeout time.Duration
+	strictHello  bool
 )
 
 // Flags are registered and bound exactly once per process (init), so main
@@ -93,6 +95,7 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&numWorkers, "workers", 10, "number of workers")
 	rootCmd.PersistentFlags().BoolVar(&lockThread, "lockThread", true, "lock thread")
 	rootCmd.PersistentFlags().DurationVar(&idleTime, "idleTimeout", 0, "close connections silent for this long (e.g. 90s; 0 disables)")
+	rootCmd.PersistentFlags().DurationVar(&writeTimeout, "writeTimeout", 10*time.Second, "bound a single outbound write, dropping clients that stop reading (e.g. 10s; 0 disables)")
 	rootCmd.PersistentFlags().BoolVar(&strictHello, "strictHello", false, "require HELLO as the first frame on every connection")
 	bindFlags()
 }
@@ -109,6 +112,7 @@ func bindFlags() {
 	_ = viper.BindPFlag("server.numWorkers", rootCmd.PersistentFlags().Lookup("workers"))
 	_ = viper.BindPFlag("server.lockThread", rootCmd.PersistentFlags().Lookup("lockThread"))
 	_ = viper.BindPFlag("server.idleTimeout", rootCmd.PersistentFlags().Lookup("idleTimeout"))
+	_ = viper.BindPFlag("server.writeTimeout", rootCmd.PersistentFlags().Lookup("writeTimeout"))
 	_ = viper.BindPFlag("server.strictHello", rootCmd.PersistentFlags().Lookup("strictHello"))
 }
 

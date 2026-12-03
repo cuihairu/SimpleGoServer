@@ -41,6 +41,11 @@ type WorkerGroup struct {
 	eventListener event.Listener
 	registry      *ConnectionRegistry
 
+	// writeTimeout is handed to each connection's lifecycle wrapper so the
+	// group (and only the group) decides how long an outbound write may
+	// park before it is treated as a dead peer.
+	writeTimeout time.Duration
+
 	// active counts in-flight connection handlers. A shared sync.WaitGroup
 	// would be wrong here: handlers start dynamically as connections
 	// arrive, and Add racing a Wait is undefined behavior for WaitGroup.
@@ -65,7 +70,7 @@ func NewWorkerGroup(opts pkg.Options, ctx context.Context, eventListener event.L
 		balancer = balancerImpl.NewAdaptiveBalancer[*Worker]()
 	}
 	registry := NewConnectionRegistry()
-	group := &WorkerGroup{eventListener: eventListener, registry: registry}
+	group := &WorkerGroup{eventListener: eventListener, registry: registry, writeTimeout: serverOptions.GetWriteTimeout()}
 
 	for i := 0; i < serverOptions.NumWorkers; i++ {
 		worker := NewWorker(ctx, fmt.Sprintf("worker:%d", i), eventListener, pipelineInitializer, serverOptions.GetLockThread(), serverOptions.GetIdleTimeout(), registry, group)
@@ -215,7 +220,7 @@ func (w *Worker) Run() {
 			// concurrent AwaitDone (active) it is equally visible to the
 			// drain count and to Registry().CloseAll, so shutdown never
 			// observes three different stories about one connection
-			lc := &lifecycleConn{Conn: c}
+			lc := &lifecycleConn{Conn: c, writeTimeout: w.group.writeTimeout}
 			if !w.registry.Add(lc) {
 				// shutdown's CloseAll already swept the registry, so it
 				// will never see this connection: nobody else would ever
@@ -264,10 +269,27 @@ func (w *Worker) Load() float64 {
 }
 
 // lifecycleConn watches its own closure so the read loop can tell "handler
-// closed the connection" apart from "keep reading".
+// closed the connection" apart from "keep reading", and bounds every
+// unguarded outbound write: a client that stops reading fills the kernel
+// send buffer and parks the socket write forever, which with IdleTimeout at
+// zero would pin the handler goroutine and the fd for the connection's whole
+// lifetime — the read-side reaping never fires because the handler is parked
+// in a write, not a read.
+//
+// Writes whose caller armed their own deadline (the protocol handler's
+// publish fan-out does) pass through untouched: the wrapper only arms its
+// bound when no deadline is already set, so the two never wipe each other.
+// A write that fails under the armed bound closes the connection, so the
+// handler goroutine's next read unblocks instead of parking on a dead
+// connection forever.
 type lifecycleConn struct {
 	net.Conn
-	closed atomic.Bool
+	closed       atomic.Bool
+	writeTimeout time.Duration
+	// deadlineArmed tracks an externally armed write deadline (SetWriteDeadline
+	// with a non-zero time): while it is set, the wrapper's own bound stays
+	// out of the way.
+	deadlineArmed atomic.Bool
 }
 
 func (c *lifecycleConn) Close() error {
@@ -276,6 +298,27 @@ func (c *lifecycleConn) Close() error {
 		return nil // idempotent: repeated Close stays a success
 	}
 	return c.Conn.Close()
+}
+
+func (c *lifecycleConn) SetWriteDeadline(t time.Time) error {
+	c.deadlineArmed.Store(!t.IsZero())
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func (c *lifecycleConn) Write(p []byte) (int, error) {
+	if c.writeTimeout <= 0 || c.deadlineArmed.Load() {
+		return c.Conn.Write(p)
+	}
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+	n, err := c.Conn.Write(p)
+	_ = c.Conn.SetWriteDeadline(time.Time{})
+	if err != nil {
+		// a failed write means the peer is gone or wedged: close so the
+		// handler goroutine's next read unblocks instead of parking on a
+		// dead connection forever
+		_ = c.Close()
+	}
+	return n, err
 }
 
 func (w *Worker) handleConnection(lc *lifecycleConn) {
