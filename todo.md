@@ -37,8 +37,8 @@
   - 证据:`pkg/reactor/reactor.go:268-277`（Stop 契约）、`pkg/reactor/lifecycle_test.go:87-175`（parkedHandler + 回归测试）
   - 证据:`pkg/reactor/reactor.go:232-238`
 
-- [ ] AUDIT-5-12 [P2] AddConn 的安全性注释陈述假不变量, 其后存在窄 fd 泄漏窗
-  - 证据:`pkg/reactor/worker.go:181-184`
+- [x] AUDIT-5-12 [P2] AddConn 的安全性注释陈述假不变量, 其后存在窄 fd 泄漏窗 — `b8afc58`，AddConn 注释改为真（循环还有 registry-gate 拒绝这条不经 ctx.Done 的出口）；拒绝分支改为 park 在 `<-w.ctx.Done()` 后再做一次 closePending 再 return——CloseAll 与 cancel 之间落队的在途 AddConn（re-check 见 ctx 仍存活、返回 nil）由第二次 sweep 收割，不再滞留 newCh 成为无主 fd；更新 TestWorkerRunClosesConnReceivedAfterCloseAll 到新契约（拒绝后等首扫完成→落队 straggler→cancel→断言 Run 返回且 straggler 被关闭——原"拒绝即返回"断言正是泄漏窗成因，属审计授权的行为变更，新断言更强）；变异验证：去掉 park+二扫后测试 FAIL（`a conn queued in the sweep-to-cancel gap must be reaped, not stranded`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2486/2486）、gosec 0 告警
+  - 证据:`pkg/reactor/worker.go:239-252`（拒绝分支 park+二扫）、`pkg/reactor/worker.go:186-193`（改真的注释）、`pkg/reactor/coverage_edge_test.go:311-336`（straggler 时序）
 
 - [ ] AUDIT-5-13 [P2] numWorkers 语义/注释矛盾 + 双处实现的漂移风险
   - 证据:`pkg/reactor/worker.go:56-58`
