@@ -13,21 +13,21 @@ title: 术语表
 | HTTP 键值服务 | HTTP KV service | 独立的标准库 HTTP 进程，提供 put/get/delete 和健康路由。 | `http-service/main.go:29`, `http-service/handler.go:14`, `http-service/service.go:53` |
 | TCP Reactor 服务 | TCP Reactor server | 独立示例进程，接受 TCP 连接、分发给 Worker 并提供自定义帧协议。 | `cmd/server/main.go:15`, `pkg/reactor/reactor.go:41`, `pkg/reactor/reactor.go:139` |
 | 传输接入 | Transport access | `net/http` 或 Reactor 拥有的 accept/read/write 入口；不判断领域有效性。 | `http-service/handler.go:14`, `pkg/reactor/reactor.go:104`, `pkg/reactor/worker.go:210` |
-| Worker 组 | Worker group | 管理 Worker 注册、连接注册表访问，并经 channel 分发到选中的 Worker。 | `pkg/reactor/worker.go:39`, `pkg/reactor/worker.go:127`, `pkg/reactor/worker.go:94` |
-| Worker | Worker | 一个拥有连接队列和活动连接数的事件循环；其 goroutine 驱动连接 pipeline。 | `pkg/reactor/worker.go:17`, `pkg/reactor/worker.go:183`, `pkg/reactor/worker.go:324` |
+| Worker 组 | Worker group | 管理 Worker 注册、连接注册表访问，并经 channel 分发到选中的 Worker。 | `pkg/reactor/worker.go:39`, `pkg/reactor/worker.go:125`, `pkg/reactor/worker.go:92` |
+| Worker | Worker | 一个拥有连接队列和活动连接数的事件循环；其 goroutine 驱动连接 pipeline。 | `pkg/reactor/worker.go:17`, `pkg/reactor/worker.go:181`, `pkg/reactor/worker.go:333` |
 | 连接注册表 | Connection registry | 跟踪打开连接，并把注册与关闭清扫的竞态串行化，确保 handler 不躲过清理。 | `pkg/reactor/registry.go:12`, `pkg/reactor/registry.go:33`, `pkg/reactor/registry.go:62` |
 | 消息管线 | Message pipeline | 每连接的有序 handler 链，向内传播 active/read/exception/inactive，向外传播 write。 | `pkg/handler/handler.go:3`, `pkg/handler/linked_pipeline.go:67`, `pkg/handler/node_context.go:101` |
-| 帧编解码器 | Frame codec | pipeline handler，把连接字节流转成逻辑帧、把逻辑帧转回字节，包括流重组。 | `pkg/proto/protocol.go:1002`, `pkg/proto/protocol.go:1049`, `pkg/proto/protocol.go:1079` |
-| 帧协议 | Frame protocol | 带 10 字节头 + JSON payload 的版本化契约，提供请求响应、发布订阅、保活和优雅关闭。 | `pkg/proto/frame.go:46`, `pkg/proto/frame.go:5`, `pkg/proto/protocol.go:87` |
-| 协议处理器 | Protocol handler | 服务端有状态语义层，处理 HELLO、请求、订阅、主题重放和发布。 | `pkg/proto/protocol.go:87`, `pkg/proto/protocol.go:329`, `pkg/proto/protocol.go:845` |
-| 协议会话 | Protocol session | 一个逻辑客户端的服务端记忆：当前连接、主题和 last-seen；可超越传输连接存活。 | `pkg/proto/protocol.go:190`, `pkg/proto/protocol.go:198`, `pkg/proto/protocol.go:474` |
-| 主题重放缓存 | Topic replay cache | 按主题和总字节有界的已编码发布记忆，用于恢复会话补齐消息。 | `pkg/proto/protocol.go:117`, `pkg/proto/protocol.go:122`, `pkg/proto/protocol.go:591` |
+| 帧编解码器 | Frame codec | pipeline handler，把连接字节流转成逻辑帧、把逻辑帧转回字节，包括流重组。 | `pkg/proto/protocol.go:1071`, `pkg/proto/protocol.go:1118`, `pkg/proto/protocol.go:1148` |
+| 帧协议 | Frame protocol | 带 10 字节头 + JSON payload 的版本化契约，提供请求响应、发布订阅、保活和优雅关闭。 | `pkg/proto/frame.go:46`, `pkg/proto/frame.go:5`, `pkg/proto/protocol.go:95` |
+| 协议处理器 | Protocol handler | 服务端有状态语义层，处理 HELLO、请求、订阅、主题重放和发布。 | `pkg/proto/protocol.go:95`, `pkg/proto/protocol.go:358`, `pkg/proto/protocol.go:914` |
+| 协议会话 | Protocol session | 一个逻辑客户端的服务端记忆：当前连接、主题和 last-seen；可超越传输连接存活。 | `pkg/proto/protocol.go:205`, `pkg/proto/protocol.go:213`, `pkg/proto/protocol.go:510` |
+| 主题重放缓存 | Topic replay cache | 按主题和总字节有界的已编码发布记忆，用于恢复会话补齐消息。 | `pkg/proto/protocol.go:132`, `pkg/proto/protocol.go:137`, `pkg/proto/protocol.go:633` |
 | 协议客户端 | Protocol client | 客户端拥有一个 TCP 连接、pending 请求 channel、流分片、保活和关闭。 | `pkg/proto/client.go:47`, `pkg/proto/client.go:256`, `pkg/proto/client.go:461` |
 | 可恢复客户端 | Resilient client | 包装协议客户端，断连后恢复令牌/订阅并同步重放游标。 | `pkg/proto/resilient.go:56`, `pkg/proto/resilient.go:444`, `pkg/proto/resilient.go:466` |
 | 业务规则 | Business rules | HTTP 专属有效性和结果规则：键语法、单个 JSON 值、大小上限和 sentinel error。 | `http-service/service.go:41`, `http-service/service.go:53`, `http-service/service.go:68` |
 | 存储缝 | Store seam | HTTP Service 背后的存储接口；生产实现只有进程内 map。 | `http-service/store.go:19`, `http-service/store.go:29`, `http-service/store.go:38` |
-| 均衡器 | Balancer | 已注册后端的通用选择策略；Reactor 默认按实时负载自适应选择。 | `pkg/balancer.go:19`, `pkg/reactor/worker.go:67`, `internal/balancer/adaptive.go:42` |
-| 自适应均衡器 | Adaptive balancer | 选择负载最低 Worker，每个负载值只读一次，并在同分间随机分流量。 | `internal/balancer/adaptive.go:26`, `internal/balancer/adaptive.go:42`, `pkg/reactor/worker.go:267` |
+| 均衡器 | Balancer | 已注册后端的通用选择策略；Reactor 默认按实时负载自适应选择。 | `pkg/balancer.go:19`, `pkg/reactor/worker.go:65`, `internal/balancer/adaptive.go:42` |
+| 自适应均衡器 | Adaptive balancer | 选择负载最低 Worker，每个负载值只读一次，并在同分间随机分流量。 | `internal/balancer/adaptive.go:26`, `internal/balancer/adaptive.go:42`, `pkg/reactor/worker.go:276` |
 | 异步执行器 | Async executor | 固定 worker 池通过无缓冲 channel 路由 action 和返回 Future，用 context 停止。 | `internal/executor/contract.go:20`, `internal/executor/async_executor.go:37`, `internal/executor/async_executor.go:84` |
 | 异步 Future | Async future | 一次性任务结果，带完成/取消视图和超时拒绝；取消不覆盖已完成结果。 | `internal/executor/async_future.go:11`, `internal/executor/async_future.go:69`, `internal/executor/async_future.go:87` |
 | Payload 池 | Payload pool | 按大小分级的 frame/payload 回收，明确所有权、清零和幂等 release。 | `pkg/proto/pool.go:36`, `pkg/proto/pool.go:95`, `pkg/proto/pool.go:133` |
