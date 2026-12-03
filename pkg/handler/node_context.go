@@ -109,6 +109,15 @@ func (n *NodeContext) HandleRead(message Message) {
 var _ OutboundContext = (*NodeContext)(nil)
 
 func (n *NodeContext) HandleWrite(message Message) {
+	// mirror Write's recover: FireWrite lands here on the tail sentinel and
+	// the API allows writes from goroutines the reactor does not own, so a
+	// panicking outbound handler (unsupported type at the head, failed
+	// asserted write) must become an exception event, not kill the caller
+	defer func() {
+		if err := recover(); err != nil {
+			n.pipeline.FireException(err)
+		}
+	}()
 	// see Write: outbound propagation starts at the previous node
 	for cur := n.prev; cur != nil; cur = cur.prev {
 		if cur.outboundHandler != nil {

@@ -30,6 +30,9 @@ type Pipeline interface {
 
 	FireActive()
 	FireRead(message Message)
+	// FireWrite starts an outbound event at the tail; a panicking outbound
+	// handler is converted into an exception event instead of escaping into
+	// the caller's goroutine (mirrors Write).
 	FireWrite(message Message)
 	FireException(ex Exception)
 	FireInactive(ex Exception)

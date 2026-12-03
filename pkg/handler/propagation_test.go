@@ -242,13 +242,25 @@ func TestHeadHandlerWriteMessageTypes(t *testing.T) {
 	// io.Reader without WriteTo: plainReader strips the interface
 	writeAndExpect(t, plainReader{Reader: strings.NewReader("rdr")}, 3, "rdr")
 
-	// unsupported type must panic out of the head sentinel
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("writing an unsupported message type must panic")
-		}
+	// unsupported type: the head sentinel still panics, but the write
+	// boundary (HandleWrite) converts it into an exception event — the
+	// tail's default handling closes the conn instead of the panic tearing
+	// down whichever goroutine fired the write
+	_ = captureStderr(t, func() { p.FireWrite(42) })
+	eof := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 1)
+		_, err := peer.Read(buf)
+		eof <- err
 	}()
-	p.FireWrite(42)
+	select {
+	case err := <-eof:
+		if err == nil {
+			t.Fatal("tail's exception handling must close the conn on an unrecovered panic")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("recovered panic must fire the exception event and close the conn")
+	}
 }
 
 func captureStderr(t *testing.T, fn func()) string {

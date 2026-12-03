@@ -320,3 +320,41 @@ func TestNodeContextWriteRecoversHandlerPanic(t *testing.T) {
 		t.Fatalf("exception events = %v, want [guard] — the panic must reach the first inbound handler", events)
 	}
 }
+
+// TestFireWriteRecoversHandlerPanic pins the write-boundary contract from
+// the other entry point: FireWrite lands on the tail sentinel's
+// HandleWrite, and a panic raised by an outbound handler must become an
+// exception event — not escape into whatever goroutine fired the write.
+func TestFireWriteRecoversHandlerPanic(t *testing.T) {
+	p := newTestPipeline(t)
+	var events []string
+	guard := &exceptionRecorder{name: "guard", events: &events}
+	p.AddLast(guard)                   // [head, guard, tail]
+	p.AddHandler(1, panickingWriter{}) // [head, guard, panicW, tail]
+
+	p.FireWrite("hello")
+
+	if len(events) != 1 || events[0] != "guard" {
+		t.Fatalf("exception events = %v, want [guard] — FireWrite must convert the panic into an exception event", events)
+	}
+}
+
+// TestHandleWriteRecoversHandlerPanic checks the boundary on a mid-chain
+// node: any context's HandleWrite is the method FireWrite reaches through
+// the tail, and a caller invoking it from their own goroutine gets the
+// same panic-to-exception conversion.
+func TestHandleWriteRecoversHandlerPanic(t *testing.T) {
+	p := newTestPipeline(t)
+	var events []string
+	guard := &exceptionRecorder{name: "guard", events: &events}
+	p.AddLast(guard)                   // [head, guard, tail]
+	p.AddHandler(1, panickingWriter{}) // [head, guard, panicW, tail]
+	p.AddHandler(2, &readRecorder{})   // [head, guard, panicW, reader, tail]
+
+	reader := p.ContextAt(3).(OutboundContext)
+	reader.HandleWrite([]byte("payload"))
+
+	if len(events) != 1 || events[0] != "guard" {
+		t.Fatalf("exception events = %v, want [guard] — HandleWrite must convert the panic into an exception event", events)
+	}
+}
