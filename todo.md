@@ -30,8 +30,8 @@
 - [x] AUDIT-5-9 [P2] panic 恢复不对称: 只有 `NodeContext.Write` 有 recover; `FireWrite` 与跨 goroutine `ctx.Write` 是进程杀手 — `1fd61c0`，在写边界 `NodeContext.HandleWrite`（FireWrite 与 Write 遍历的共同落点）补齐与 Write 相同的 recover→FireException 转换，跨 goroutine 调用者不再被 handler panic 杀进程；pipeline.go FireWrite 接口补契约文档；更新 TestHeadHandlerWriteMessageTypes 末段（原断言"未支持类型 panic 必须逃逸"——正是本条指出的 API 隐患，改为断言不逃逸 + 异常事件触发 + 尾部默认处理关闭 conn，peer 读到 EOF）；新增 TestFireWriteRecoversHandlerPanic、TestHandleWriteRecoversHandlerPanic（中链节点直调路径）；变异验证：删除 HandleWrite 的 recover 后 `panic: boom from outbound [recovered, repanicked]` 逃逸致测试 FAIL；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2475/2475）、gosec 0 告警
   - 证据:`pkg/handler/node_context.go:111-125`（HandleWrite recover 边界）、`pkg/handler/pipeline.go:33-36`（FireWrite 契约）、`pkg/handler/pipeline_test.go:327-368`、`pkg/handler/propagation_test.go:246-263`
 
-- [ ] AUDIT-5-10 [P2] `utils.AssertWriteLength` 的 length 参数是死参数 — 声称的短写防护不存在
-  - 证据:`pkg/utils/assert.go:3-7`
+- [x] AUDIT-5-10 [P2] `utils.AssertWriteLength` 的 length 参数是死参数 — 声称的短写防护不存在 — `afa5808`，函数更名为 `utils.AssertWrite(err error)`（名实一致），删除从未被读取的 `len any` 死参数；文档注释说明为何无需单独检查长度（io.Writer 契约保证短写必返非 nil error，err 即完整信号）；head_handler.go 六个调用点同步改为 `_, err :=` + `AssertWrite(err)`；测试更名 TestAssertWrite 并补契约说明；变异验证：吞掉 panic 后测试 FAIL（`a failed write must panic through AssertWrite`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2481/2481）、gosec 0 告警
+  - 证据:`pkg/utils/assert.go:3-11`（AssertWrite）、`pkg/handler/head_handler.go:30-50`（六调用点）、`pkg/utils/assert_test.go:9-20`
 
 - [ ] AUDIT-5-11 [P2] `Reactor.Stop()` 是半程关机: 不 CloseAll、不等待 handler → IdleTimeout=0 时 handler+fd 永久泄漏且静默
   - 证据:`pkg/reactor/reactor.go:232-238`
