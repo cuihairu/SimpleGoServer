@@ -184,9 +184,11 @@ func (w *Worker) AddConn(conn net.Conn) error {
 	select {
 	case w.newCh <- conn:
 		// Re-check after the send: ctx may have been cancelled while the
-		// send raced the loop's exit. If ctx is not done here, the loop is
-		// still alive (it only exits via ctx.Done), so its closePending
-		// will reap this entry on shutdown either way.
+		// send raced the loop's exit. If ctx is not done here the loop was
+		// still consuming — but its registry-gate rejection branch also
+		// exits, and that branch parks on ctx.Done and sweeps newCh once
+		// more, so an entry queued in that gap is reaped by the second
+		// sweep either way.
 		select {
 		case <-w.ctx.Done():
 			_ = conn.Close()
@@ -232,6 +234,15 @@ func (w *Worker) Run() {
 				// rejection is the only thing standing between a conn
 				// accepted mid-shutdown and a leaked handler.
 				_ = c.Close()
+				w.closePending()
+				// this arm is the loop's other exit — the one that does
+				// not run through ctx.Done — and it fires while the
+				// shutdown is still between CloseAll and cancel: an
+				// in-flight AddConn can land its send here, pass the
+				// re-check (ctx not cancelled yet) and strand in newCh,
+				// owned by nobody. Park until the cancel and sweep once
+				// more, so nothing queues behind an already-returned loop.
+				<-w.ctx.Done()
 				w.closePending()
 				return
 			}

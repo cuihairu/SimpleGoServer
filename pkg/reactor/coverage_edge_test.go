@@ -315,6 +315,13 @@ func lcClosed(t *testing.T, peer net.Conn) bool {
 // forced, not raced: the sweep happens before Run starts, so the select
 // has only one ready arm (newCh) and must take the rejection branch no
 // matter how the scheduler feels today.
+//
+// That branch is also the loop's only exit that does not run through
+// ctx.Done, and it fires while the shutdown is still between CloseAll and
+// cancel — so an in-flight AddConn can land its send afterwards and pass
+// the re-check with a live ctx. The branch therefore parks on ctx.Done
+// and sweeps newCh once more before returning; the straggler half of this
+// test pins that second sweep.
 func TestWorkerRunClosesConnReceivedAfterCloseAll(t *testing.T) {
 	group := &WorkerGroup{eventListener: nopEventListener{}, registry: NewConnectionRegistry()}
 	w := NewWorker(context.Background(), "w", nopEventListener{}, nil, false, 0, group.registry, group)
@@ -333,13 +340,31 @@ func TestWorkerRunClosesConnReceivedAfterCloseAll(t *testing.T) {
 		defer close(done)
 		w.Run()
 	}()
+	// wait until the loop has taken c1, closed it and run its first
+	// closePending sweep — it is now parked on ctx.Done, in the
+	// CloseAll-to-cancel gap of a real shutdown
+	if !lcClosed(t, c2) {
+		t.Fatal("a connection received after CloseAll must be closed, not parked")
+	}
+
+	// a straggler landing in that gap: its send succeeds and the re-check
+	// still sees a live ctx, so AddConn reports success — the parked loop
+	// must reap it on the second sweep once the cancel fires
+	time.Sleep(50 * time.Millisecond)
+	c3, c4 := net.Pipe()
+	defer func() { _ = c4.Close() }()
+	if err := w.AddConn(c3); err != nil {
+		t.Fatalf("AddConn(c3): %v", err)
+	}
+	w.cancel()
+
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return after rejecting the post-sweep connection")
+		t.Fatal("Run did not return after the post-sweep rejection and cancel")
 	}
-	if !lcClosed(t, c2) {
-		t.Fatal("a connection received after CloseAll must be closed, not parked")
+	if !lcClosed(t, c4) {
+		t.Fatal("a conn queued in the sweep-to-cancel gap must be reaped, not stranded")
 	}
 	if w.count.Load() != 0 {
 		t.Fatalf("count = %d, a rejected connection must not be counted", w.count.Load())
