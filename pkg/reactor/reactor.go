@@ -229,10 +229,13 @@ func (r *Reactor) Next() event.Loop {
 	return worker
 }
 
+// Stop is the immediate shutdown path. It runs the same staged sequence
+// as ShutdownWithTimeout with a zero drain timeout: the listener closes,
+// every open connection is force-closed and the worker loops are joined
+// before it returns. Merely cancelling the worker context would strand
+// handlers parked in conn.Read — the context is only checked between
+// frames, so with IdleTimeout disabled a blocked handler (and its fd)
+// would leak silently instead of being woken by the connection close.
 func (r *Reactor) Stop() error {
-	// cancel wakes the accept loop, closing the listener unblocks a pending
-	// Accept so Run can observe the cancelled context and return
-	r.stopping.Store(true)
-	r.cancelFunc()
-	return r.listener.Close()
+	return r.ShutdownWithTimeout(0)
 }

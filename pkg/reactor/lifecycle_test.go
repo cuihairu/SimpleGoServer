@@ -82,6 +82,95 @@ func TestReactorReloadAndStop(t *testing.T) {
 	}
 }
 
+// parkedHandler blocks its goroutine inside a bare conn.Read with no
+// deadline — the exact shape the half-shutdown gap leaves stranded: only
+// a connection close can wake it, the cancelled worker context cannot
+// (the context is only checked between frames). Each connection gets its
+// own instance: waitListening's probe connection runs the initializer too.
+type parkedHandler struct {
+	started chan struct{}
+	done    chan struct{}
+}
+
+func (p *parkedHandler) HandleActive(ctx handler.ActiveContext) {
+	close(p.started)
+	buf := make([]byte, 1)
+	_, _ = ctx.Conn().Read(buf) // blocks until the conn is force-closed
+	close(p.done)
+}
+
+// TestStopForceClosesOpenConnections pins the full-shutdown contract of
+// Stop: a handler parked in a blocking read (IdleTimeout 0, so no read
+// deadline) must be woken by Stop force-closing its connection, and Stop
+// must return only after that handler has exited.
+func TestStopForceClosesOpenConnections(t *testing.T) {
+	var mu sync.Mutex
+	handlersByAddr := make(map[string]*parkedHandler)
+	init := func(p handler.Pipeline) error {
+		ph := &parkedHandler{started: make(chan struct{}), done: make(chan struct{})}
+		mu.Lock()
+		handlersByAddr[p.Conn().RemoteAddr().String()] = ph
+		mu.Unlock()
+		p.AddLast(ph)
+		return nil
+	}
+	rec := &recordingEvents{}
+	reactor, err := NewReactor(newTestOptions(t), nil, rec, init, nil)
+	if err != nil {
+		t.Fatalf("NewReactor(): %v", err)
+	}
+	runDone := make(chan struct{})
+	go func() {
+		reactor.Run()
+		close(runDone)
+	}()
+	waitListening(t, reactor)
+
+	conn, err := net.Dial("tcp", reactor.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial(): %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// find OUR connection's handler by its server-side address — the
+	// readiness probe of waitListening runs this initializer too, and its
+	// registration can land after waitListening has already returned
+	myKey := conn.LocalAddr().String()
+	var ph *parkedHandler
+	deadline := time.Now().Add(5 * time.Second)
+	for ph == nil {
+		mu.Lock()
+		ph = handlersByAddr[myKey]
+		mu.Unlock()
+		if ph != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("server never ran the initializer for our connection")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case <-ph.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler never reached its blocking read")
+	}
+
+	if err := reactor.Stop(); err != nil {
+		t.Fatalf("Stop(): %v", err)
+	}
+	select {
+	case <-ph.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler still parked after Stop returned — Stop force-closed nothing")
+	}
+	select {
+	case <-runDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not exit after Stop")
+	}
+}
+
 // TestReactorShutdownGracefullyWhenIdle pins the fast path of the no-arg
 // graceful shutdown: with no connections to drain it must not sit through
 // the full 10s drain timeout.
