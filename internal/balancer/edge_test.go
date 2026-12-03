@@ -166,11 +166,12 @@ func TestLeastConnectionsRegisterRefreshesCount(t *testing.T) {
 	}
 }
 
-// TestWeightedRoundRobinFallsBackOnDecayedWeights covers Next's trailing
-// fallback: Weight() is a live figure a backend may change behind the
-// balancer's back, and a backend decayed to zero shifts the running sums,
-// so the walk can fall through and must still return a usable backend.
-func TestWeightedRoundRobinFallsBackOnDecayedWeights(t *testing.T) {
+// TestWeightedRoundRobinIgnoresExternalDecay pins the snapshot semantics:
+// Weight() is a live figure a backend may change behind the balancer's
+// back, and the walk must keep serving the registration-time split — a
+// decayed-to-zero weight neither collapses the distribution nor pins a
+// single backend. Weight changes enter through SetWeight + re-Register.
+func TestWeightedRoundRobinIgnoresExternalDecay(t *testing.T) {
 	b := NewWeightedRoundRobinBalancer[*FakeBackend]()
 	if err := b.Register(NewFakeBackend("a", 1)); err != nil {
 		t.Fatalf("Register(): %v", err)
@@ -179,16 +180,22 @@ func TestWeightedRoundRobinFallsBackOnDecayedWeights(t *testing.T) {
 		t.Fatalf("Register(): %v", err)
 	}
 
-	// "b" decays to zero without telling the balancer; totalWeight still
-	// says 3, so currentWeight can step past the real sums
+	// "b" decays to zero without telling the balancer
 	b.backends[1].SetWeight(0)
-	for i := 0; i < 6; i++ {
+	const draws = 3000
+	seen := map[string]int{}
+	for i := 0; i < draws; i++ {
 		got, err := b.Next("k")
 		if err != nil {
 			t.Fatalf("Next(): %v", err)
 		}
-		if got.Id() == "" {
-			t.Fatal("Next returned a zero backend")
-		}
+		seen[got.Id()]++
+	}
+	// the registration split is 1:2, so b takes 2/3 of the draws
+	if share := seen["b"]; share < draws*55/100 || share > draws*78/100 {
+		t.Fatalf("b hit %d/%d, want near the registration share of 2/3", share, draws)
+	}
+	if seen["a"] == 0 {
+		t.Fatal("a fell out of the rotation entirely")
 	}
 }
