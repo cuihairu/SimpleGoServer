@@ -6,7 +6,7 @@
 
 - [x] AUDIT-5-7 [P1] 注释语言铁律 FAIL(pkg/proto/frame.go:8-16 + pkg/reactor/options.go:9,9 行中文注释) — 29f1ecd，frame.go:8-16 与 options.go:9 全部译为英文；顺带清掉全仓其余中文注释（scripts/check-coverage.sh:12 引文、pnpm-workspace.yaml、.github/workflows/pages.yml、docs/.vitepress/check-links.mjs 注释与 operator 输出），grep '[一-鿿]' 现仅余 zh-locale 站点内容（docs/.vitepress/config.mts 中文导航）与测试数据（pkg/proto/json_test.go unicode 载荷），go build/vet/gofmt 净、go test ./scripts ./pkg/proto ./pkg/reactor ./cmd/server/... 全绿
 
-- [ ] AUDIT-5-1 [P1] proto.Client 并发 Call 的写超时被另一调用者的收尾清除竞争擦除 → 挂死
+- [x] AUDIT-5-1 [P1] proto.Client 并发 Call 的写超时被另一调用者的收尾清除竞争擦除 → 挂死 — 6dd62d1，client.go:339-351 arm/clear 移入 writeMu；同型服务端问题一并修：protocol.go publish fan-out 与 replayTo 改走 per-conn guardedWrite（writeGuards sync.Map，HandleInactive 回收），publishWriteTimeout 改 var 供测试注入；新增 TestConcurrentCallKeepsWriteDeadline 与 TestPublishWritesOnOneConnAreSerialized（变异还原后分别 3/3 FAIL、3/3 FAIL）；go build/vet/gofmt、go test ./pkg/proto/、check-coverage 100%（2432/2432）、gosec 0 告警
   - 证据:`pkg/proto/client.go:335-348`
 
 - [ ] AUDIT-5-2 [P1] 服务端响应写路径完全没有写超时: 停止读的客户端可永久钉死 handler goroutine + fd
