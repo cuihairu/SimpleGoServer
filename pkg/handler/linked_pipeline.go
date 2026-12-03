@@ -95,8 +95,12 @@ func (p *LinkedPipeline) AddFirst(handlers ...Handler) Pipeline {
 	if !IsValidHandlers(handlers...) {
 		panic("invalid handler")
 	}
-	for _, h := range handlers {
-		p.addFirst(h)
+	// walk backwards so the argument order survives: AddFirst(a, b) must
+	// yield head→a→b, the mirror image of AddLast(a, b) — inserting in
+	// argument order would put each handler directly after head and
+	// reverse the pair
+	for i := len(handlers) - 1; i >= 0; i-- {
+		p.addFirst(handlers[i])
 	}
 	return p
 }

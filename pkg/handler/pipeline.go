@@ -4,7 +4,8 @@ import "net"
 
 type Pipeline interface {
 
-	// AddFirst add a handler to the first.
+	// AddFirst inserts handlers right after the head, keeping argument
+	// order: AddFirst(a, b) yields head→a→b, the mirror image of AddLast.
 	AddFirst(handlers ...Handler) Pipeline
 
 	// AddLast add a handler to the last.

@@ -147,6 +147,49 @@ func TestPipelineAddHandlerInsertsAfterPosition(t *testing.T) {
 	}
 }
 
+// TestAddFirstKeepsArgumentOrder pins the structural half of the fix:
+// AddFirst(a, b) yields head→a→b — the order the caller wrote, mirror
+// image of AddLast(a, b). Forward insertion used to reverse the pair, so
+// the last-named handler ended up closest to the head.
+func TestAddFirstKeepsArgumentOrder(t *testing.T) {
+	p := newTestPipeline(t)
+	a := &readRecorder{name: "a"}
+	b := &readRecorder{name: "b"}
+	p.AddFirst(a, b)
+
+	// index space: head sentinel = 0, then a, b, tail sentinel
+	isA := func(h Handler) bool { return h == Handler(a) }
+	if got := p.IndexOf(isA); got != 1 {
+		t.Fatalf("IndexOf(a) = %d, want 1", got)
+	}
+	isB := func(h Handler) bool { return h == Handler(b) }
+	if got := p.IndexOf(isB); got != 2 {
+		t.Fatalf("IndexOf(b) = %d, want 2", got)
+	}
+}
+
+// TestAddFirstPropagationOrder checks the observable half: inbound events
+// visit the handlers in the argument order AddFirst was given. AddLast
+// already fires [a b] (see TestPipelinePropagationDirections), so matching
+// it here is the AddFirst/AddLast mirror parity. AddHandler(0, ...) must
+// inherit the rule through its delegation to AddFirst.
+func TestAddFirstPropagationOrder(t *testing.T) {
+	assertOrder := func(t *testing.T, add func(p *LinkedPipeline, a, b Handler)) {
+		t.Helper()
+		p := newTestPipeline(t)
+		events := &[]string{}
+		a := &readRecorder{name: "a", events: events}
+		b := &readRecorder{name: "b", events: events}
+		add(p, a, b)
+		p.FireRead([]byte("payload"))
+		if got := *events; len(got) != 2 || got[0] != "a" || got[1] != "b" {
+			t.Fatalf("inbound order = %v, want [a b]", got)
+		}
+	}
+	assertOrder(t, func(p *LinkedPipeline, a, b Handler) { p.AddFirst(a, b) })
+	assertOrder(t, func(p *LinkedPipeline, a, b Handler) { p.AddHandler(0, a, b) })
+}
+
 func TestNodeContextAttachment(t *testing.T) {
 	p := newTestPipeline(t)
 	h := &readRecorder{name: "a"}
