@@ -1,10 +1,28 @@
 package handler
 
 import (
+	"errors"
 	"net"
+	"os"
 	"sync"
 	"testing"
+	"time"
 )
+
+// assertPeerClosed reads the peer until the far end closes: data instead
+// of a close and a never-closed conn (deadline) both fail the test, so
+// only a genuine close satisfies it.
+func assertPeerClosed(t *testing.T, peer net.Conn, msg string) {
+	t.Helper()
+	_ = peer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, err := peer.Read(make([]byte, 1))
+	if err == nil {
+		t.Fatalf("%s (peer received data instead of a close)", msg)
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("%s (peer was never closed)", msg)
+	}
+}
 
 // readRecorder is an inbound handler that logs its name and keeps the
 // inbound event propagating towards the tail.
@@ -291,6 +309,21 @@ func TestNewErrorHandlerSingleton(t *testing.T) {
 	if first != second {
 		t.Fatal("NewErrorHandler() must return the same instance")
 	}
+}
+
+// TestWithDefaultPipelineClosesConnOnUnhandledException pins the default
+// pipeline's terminal behavior: its logging ErrorHandler is the first
+// ExceptionHandler, so the tail sentinel never sees the event — the
+// handler itself must close the conn (the TailHeader contract), or an
+// exception wedges the connection open with every write failing forever.
+func TestWithDefaultPipelineClosesConnOnUnhandledException(t *testing.T) {
+	p, peer := rawTestPipeline(t)
+	if err := WithDefaultPipeline(p); err != nil {
+		t.Fatalf("WithDefaultPipeline(): %v", err)
+	}
+	_ = captureStderr(t, func() { p.FireException("wedged") })
+
+	assertPeerClosed(t, peer, "the default pipeline must close the conn on an unhandled exception")
 }
 
 // panickingWriter blows up inside HandleWrite so NodeContext.Write's

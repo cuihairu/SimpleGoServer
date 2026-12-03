@@ -40,6 +40,11 @@ func (e ErrorHandler) OnConnect(conn net.Conn) {
 
 func (e ErrorHandler) HandleException(ctx ExceptionContext, ex Exception) {
 	e.errLogger.Printf("handle exception :%s", ex)
+	// mirror the tail sentinel: this handler is the default pipeline's
+	// first ExceptionHandler, so the tail never sees the event — logging
+	// alone would leave the connection wedged open (every write failing,
+	// nothing reaping it) instead of ending it like TailHeader does
+	_ = ctx.Conn().Close()
 }
 
 func NewErrorHandler() *ErrorHandler {
