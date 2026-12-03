@@ -51,7 +51,7 @@ func NewReactor(opts pkg.Options, logger *log.Logger, eventListener event.Listen
 		eventListener.OnError(err)
 		return nil, err
 	}
-	parse, err := url.Parse(serverOptions.Listener)
+	parse, err := url.Parse(serverOptions.GetListener())
 	if err != nil {
 		eventListener.OnError(err)
 		return nil, err

@@ -31,11 +31,15 @@ func NewServerOptions() *ServerOptions {
 	return &ServerOptions{
 		Multicore:  false,
 		NumWorkers: 0,
-		Listener:   "127.0.0.1:8080",
+		Listener:   "tcp://127.0.0.1:8080",
 		LockThread: false,
 	}
 }
 
+// GetNumWorkers resolves the effective worker count and is the single
+// implementation of the rule: Multicore forces one worker per CPU core
+// (an explicit NumWorkers is ignored), and any value outside 1..NumCPU
+// clamps to NumCPU, so zero means NumCPU too.
 func (o *ServerOptions) GetNumWorkers() int {
 	if o.NumWorkers <= 0 || o.NumWorkers > runtime.NumCPU() || o.Multicore {
 		o.NumWorkers = runtime.NumCPU()
@@ -43,9 +47,12 @@ func (o *ServerOptions) GetNumWorkers() int {
 	return o.NumWorkers
 }
 
+// GetListener resolves the listen address: an empty value falls back to
+// the default endpoint. The default carries the tcp:// scheme NewReactor
+// url.Parse's, so a bare host:port would fail the parse there.
 func (o *ServerOptions) GetListener() string {
 	if o.Listener == "" {
-		o.Listener = "127.0.0.1:8080"
+		o.Listener = "tcp://127.0.0.1:8080"
 	}
 	return o.Listener
 }

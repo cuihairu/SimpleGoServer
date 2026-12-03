@@ -34,7 +34,7 @@ func TestServerOptionsDefaults(t *testing.T) {
 
 	o = NewServerOptions()
 	o.Listener = ""
-	if got := o.GetListener(); got != "127.0.0.1:8080" {
+	if got := o.GetListener(); got != "tcp://127.0.0.1:8080" {
 		t.Fatalf("GetListener() = %q, want the default address", got)
 	}
 

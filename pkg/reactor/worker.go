@@ -58,9 +58,7 @@ func NewWorkerGroup(opts pkg.Options, ctx context.Context, eventListener event.L
 		panic("eventListener must not be nil")
 	}
 	serverOptions := opts.(*ServerOptions)
-	if serverOptions.NumWorkers <= 0 || serverOptions.NumWorkers > runtime.NumCPU() || serverOptions.Multicore {
-		serverOptions.NumWorkers = runtime.NumCPU()
-	}
+	serverOptions.NumWorkers = serverOptions.GetNumWorkers()
 	if pipelineInitializer == nil {
 		pipelineInitializer = handler.WithDefaultPipeline
 	}

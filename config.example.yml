@@ -5,8 +5,8 @@ server:
   host: 127.0.0.1        # listen address
   port: 8080             # listen port
   network: tcp           # network type
-  multicore: true        # multicore mode (worker count follows the CPU core count)
-  numWorkers: 10         # worker count cap (values above the CPU core count are clamped; CLI flag is --workers)
+  multicore: true        # when true, workers follow the CPU core count and numWorkers is ignored (CLI: --multicore)
+  numWorkers: 10         # worker count when multicore is false; <=0 or above the core count clamps to the core count (CLI: --workers)
   lockThread: true       # workers lock their OS thread
   idleTimeout: 90s       # idle-connection reaping (0 disables; any received frame renews it)
   writeTimeout: 10s      # bound a single outbound write, dropping clients that stop reading (0 disables)
