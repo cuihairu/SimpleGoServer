@@ -89,7 +89,7 @@ No routing framework; Go 1.22's pattern syntax is used instead: `mux.HandleFunc(
 
 ## Deployment and Trust Model
 
-The framing server (`cmd/server`) is a demo/teaching service with **no authentication and no TLS**: session tokens are bearer credentials sent as plaintext over TCP, and any connected peer may subscribe to any topic and call any registered action handler. Deploy it only on a trusted network, or terminate TLS in front of it (reverse proxy / sidecar). `pkg/proto.ProtocolHandler` carries the authoritative statement of this model.
+The framing server (`cmd/server`) is a demo/teaching service with **no authentication and no TLS**: session tokens are bearer credentials sent as plaintext over TCP, and any connected peer may subscribe to any topic and call any registered action handler. Server-side limits bound the abuse surface (the replay cache is byte-budgeted; each session may hold at most 1024 topic subscriptions). Deploy it only on a trusted network, or terminate TLS in front of it (reverse proxy / sidecar). `pkg/proto.ProtocolHandler` carries the authoritative statement of this model.
 
 ---
 

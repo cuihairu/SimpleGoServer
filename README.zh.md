@@ -89,7 +89,7 @@ Go 的 map 不是并发安全的，并发读写不保护轻则 race、重则 `fa
 
 ## 部署与信任模型
 
-帧协议服务（`cmd/server`）是教学/演示服务，**无鉴权、无 TLS**：会话令牌是经明文 TCP 传输的 bearer 凭据，任意连接方都能订阅任意 topic、调用任意已注册的 action 处理器。请仅部署在可信网络，或在服务前面终结 TLS（反向代理 / sidecar）。权威说明见 `pkg/proto.ProtocolHandler`。
+帧协议服务（`cmd/server`）是教学/演示服务，**无鉴权、无 TLS**：会话令牌是经明文 TCP 传输的 bearer 凭据，任意连接方都能订阅任意 topic、调用任意已注册的 action 处理器。服务端有限额兜底（回放缓存按字节预算；每个会话最多 1024 个 topic 订阅）。请仅部署在可信网络，或在服务前面终结 TLS（反向代理 / sidecar）。权威说明见 `pkg/proto.ProtocolHandler`。
 
 ---
 

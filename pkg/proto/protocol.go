@@ -88,17 +88,26 @@ type HelloResponse struct {
 // Trust model: there is no authentication and no TLS. Session tokens are
 // bearer credentials and travel as plaintext over TCP, and any connected
 // peer may subscribe to any topic or call any registered action handler.
-// Deploy on a trusted network or terminate TLS in front of the server;
-// see README ("Deployment and trust model").
+// Server-side limits bound the abuse surface: the replay cache has a byte
+// budget (cacheBudget) and each session may subscribe to at most
+// maxTopicsPerSession topics. Deploy on a trusted network or terminate
+// TLS in front of the server; see README ("Deployment and trust model").
 type ProtocolHandler struct {
 	handleRequest RequestHandler
 	logger        *log.Logger
 
-	mu        sync.RWMutex
-	subs      map[string]map[net.Conn]struct{}
-	pings     atomic.Uint64
-	pongs     atomic.Uint64
-	topicSeqs map[string]*atomic.Uint32
+	mu   sync.RWMutex
+	subs map[string]map[net.Conn]struct{}
+	// topicSessionRefs counts, per topic, how many sessions still record
+	// it — the inverted index behind sessionRecordsTopicLocked. Keeping
+	// the count at the mutation sites turns the every-publish "does any
+	// session still need this topic" check from O(sessions) into O(1);
+	// the naive walk let one connection's subscription flood amplify
+	// every publish into O(sessions × topics) work.
+	topicSessionRefs map[string]int
+	pings            atomic.Uint64
+	pongs            atomic.Uint64
+	topicSeqs        map[string]*atomic.Uint32
 
 	// publishGates serializes each topic's publish pipeline: sequence
 	// commit, replay-cache write, and subscriber fan-out run inside one
@@ -203,6 +212,12 @@ type session struct {
 // It is a field on the handler (not a constant) so tests can shrink it.
 const defaultSessionTTL = 10 * time.Minute
 
+// maxTopicsPerSession bounds the topic key space one connection can create:
+// the cacheBudget bounds the replay cache's bytes, but the keys themselves
+// (p.subs, the session topic sets, the refcounts) would otherwise grow
+// without limit on a single connection's SUBSCRIBE flood.
+const maxTopicsPerSession = 1024
+
 var _ handler.InboundHandler = (*ProtocolHandler)(nil)
 var _ handler.InactiveHandler = (*ProtocolHandler)(nil)
 
@@ -213,17 +228,18 @@ func NewProtocolHandler(handleRequest RequestHandler) *ProtocolHandler {
 		}
 	}
 	p := &ProtocolHandler{
-		handleRequest: handleRequest,
-		logger:        log.New(os.Stderr, "[proto]", log.LstdFlags),
-		subs:          make(map[string]map[net.Conn]struct{}),
-		sessions:      make(map[string]*session),
-		connTokens:    make(map[net.Conn]string),
-		topicCache:    make(map[string][]cachedPublish),
-		topicSeqs:     make(map[string]*atomic.Uint32),
-		publishGates:  make(map[string]*publishGate),
-		cacheBudget:   defaultCacheBudget,
-		closed:        make(chan struct{}),
-		sessionTTL:    defaultSessionTTL,
+		handleRequest:    handleRequest,
+		logger:           log.New(os.Stderr, "[proto]", log.LstdFlags),
+		subs:             make(map[string]map[net.Conn]struct{}),
+		topicSessionRefs: make(map[string]int),
+		sessions:         make(map[string]*session),
+		connTokens:       make(map[net.Conn]string),
+		topicCache:       make(map[string][]cachedPublish),
+		topicSeqs:        make(map[string]*atomic.Uint32),
+		publishGates:     make(map[string]*publishGate),
+		cacheBudget:      defaultCacheBudget,
+		closed:           make(chan struct{}),
+		sessionTTL:       defaultSessionTTL,
 	}
 	go p.sessionJanitor(janitorTickInterval)
 	return p
@@ -275,6 +291,11 @@ func (p *ProtocolHandler) reapExpiredSessions() {
 	defer p.mu.Unlock()
 	for token, s := range p.sessions {
 		if time.Since(time.Unix(0, s.lastSeen.Load())) > p.sessionTTL {
+			// the session's topic claims die with it, or the stale refs
+			// would keep the topics' replay caches alive forever
+			for topic := range s.topics {
+				p.releaseTopicSessionRefLocked(topic)
+			}
 			delete(p.sessions, token)
 			if s.conn != nil {
 				delete(p.connTokens, s.conn)
@@ -673,14 +694,21 @@ func (p *ProtocolHandler) dropTopicCacheLocked(topic string) {
 
 // sessionRecordsTopicLocked reports whether any session — including a
 // disconnected one that may resume and expect the catch-up — still records
-// the topic.
+// the topic. The topicSessionRefs index keeps this O(1); the caller holds
+// p.mu.
 func (p *ProtocolHandler) sessionRecordsTopicLocked(topic string) bool {
-	for _, s := range p.sessions {
-		if _, ok := s.topics[topic]; ok {
-			return true
-		}
+	return p.topicSessionRefs[topic] > 0
+}
+
+// releaseTopicSessionRefLocked drops one session's claim on the topic and
+// forgets the key at zero, mirroring the subs-map cleanup. The caller
+// holds p.mu.
+func (p *ProtocolHandler) releaseTopicSessionRefLocked(topic string) {
+	if n := p.topicSessionRefs[topic]; n <= 1 {
+		delete(p.topicSessionRefs, topic)
+		return
 	}
-	return false
+	p.topicSessionRefs[topic]--
 }
 
 func (p *ProtocolHandler) handleRequestFrame(ctx handler.InboundContext, frame *Frame) {
@@ -736,6 +764,21 @@ func (p *ProtocolHandler) handleSubscribe(ctx handler.InboundContext, frame *Fra
 	}
 	p.mu.Lock()
 	if subscribe {
+		// the topic key space is attacker-reachable state, so a session's
+		// topic set is bounded: without the cap one connection could
+		// SUBSCRIBE to unlimited unique topics and grow p.subs, the
+		// session's topic set and the refcounts without limit. Checked
+		// before any mutation, so a refused subscribe leaves no trace.
+		if token, ok := p.connTokens[ctx.Conn()]; ok {
+			if s := p.sessions[token]; s != nil {
+				if _, known := s.topics[topic]; !known && len(s.topics) >= maxTopicsPerSession {
+					p.mu.Unlock()
+					p.reply(ctx, RESPONSE, frame.Header.StreamId, "subscribed",
+						&ErrorMessage{Error: fmt.Sprintf("proto: subscription limit reached (%d topics per session)", maxTopicsPerSession)})
+					return
+				}
+			}
+		}
 		if p.subs[topic] == nil {
 			p.subs[topic] = make(map[net.Conn]struct{})
 		}
@@ -748,13 +791,18 @@ func (p *ProtocolHandler) handleSubscribe(ctx handler.InboundContext, frame *Fra
 		}
 	}
 	// record the change in the connection's session, so a reconnect with
-	// the token can restore exactly these subscriptions
+	// the token can restore exactly these subscriptions; the refcount
+	// tracks the session-recorded set for sessionRecordsTopicLocked
 	if token, ok := p.connTokens[ctx.Conn()]; ok {
 		if s := p.sessions[token]; s != nil {
 			if subscribe {
-				s.topics[topic] = struct{}{}
-			} else {
+				if _, known := s.topics[topic]; !known {
+					s.topics[topic] = struct{}{}
+					p.topicSessionRefs[topic]++
+				}
+			} else if _, known := s.topics[topic]; known {
 				delete(s.topics, topic)
+				p.releaseTopicSessionRefLocked(topic)
 			}
 			s.lastSeen.Store(time.Now().UnixNano())
 		}
