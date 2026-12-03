@@ -9,8 +9,8 @@
 - [x] AUDIT-5-1 [P1] proto.Client 并发 Call 的写超时被另一调用者的收尾清除竞争擦除 → 挂死 — 6dd62d1，client.go:339-351 arm/clear 移入 writeMu；同型服务端问题一并修：protocol.go publish fan-out 与 replayTo 改走 per-conn guardedWrite（writeGuards sync.Map，HandleInactive 回收），publishWriteTimeout 改 var 供测试注入；新增 TestConcurrentCallKeepsWriteDeadline 与 TestPublishWritesOnOneConnAreSerialized（变异还原后分别 3/3 FAIL、3/3 FAIL）；go build/vet/gofmt、go test ./pkg/proto/、check-coverage 100%（2432/2432）、gosec 0 告警
   - 证据:`pkg/proto/client.go:335-348`
 
-- [ ] AUDIT-5-2 [P1] 服务端响应写路径完全没有写超时: 停止读的客户端可永久钉死 handler goroutine + fd
-  - 证据:`pkg/reactor/worker.go:314-318`
+- [x] AUDIT-5-2 [P1] 服务端响应写路径完全没有写超时: 停止读的客户端可永久钉死 handler goroutine + fd — d830184，ServerOptions 新增 WriteTimeout（0=关闭，镜像 IdleTimeout）；lifecycleConn 包装 Write：无外部 deadline 时 arm/write/clear writeTimeout，写失败即 Close 让 handler 下一次 read 解阻塞；已 arm 非 0 deadline 的写（proto.publishWriteTimeout 风扇出）直通不互相擦除（SetWriteDeadline 记录 deadlineArmed）；cmd/server 接 --writeTimeout flag（默认 10s）+ viper server.writeTimeout + config.example.yml 键，main_test 键表钉死同步；新增 TestLifecycleConnWriteBoundsUnguardedWrite / TestLifecycleConnWriteRespectsCallerDeadline / TestLifecycleConnWritePassthroughWhenDisabled / TestHandleConnectionBoundsResponseWrite（变异 1 去掉绑定 → 前者 goleak 抓到钉死 goroutine + watchdog FAIL，变异 2 忽略外部 deadline → caller-deadline 测试 FAIL）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2445/2445）、gosec 0 告警
+  - 证据:`pkg/reactor/worker.go:285-322`
 
 - [ ] AUDIT-5-3 [P1] AsyncFuture 正常完成不释放派生 context → 执行器内存无界增长
   - 证据:`internal/executor/async_future.go:22-49`
