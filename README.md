@@ -87,6 +87,12 @@ No routing framework; Go 1.22's pattern syntax is used instead: `mux.HandleFunc(
 
 ---
 
+## Deployment and Trust Model
+
+The framing server (`cmd/server`) is a demo/teaching service with **no authentication and no TLS**: session tokens are bearer credentials sent as plaintext over TCP, and any connected peer may subscribe to any topic and call any registered action handler. Deploy it only on a trusted network, or terminate TLS in front of it (reverse proxy / sidecar). `pkg/proto.ProtocolHandler` carries the authoritative statement of this model.
+
+---
+
 ## 3. Implementation and Test Results
 
 Where the implementation lives — 4 source files plus 4 test files in a single directory, one file per layer. The production code uses only the standard library (goleak is a test-only dependency; the separate framing server under `cmd/` uses cobra and viper):

@@ -84,6 +84,12 @@ type HelloResponse struct {
 // codec: it answers requests, keeps topic subscriptions and publishes
 // messages to subscribers. It plugs into the handler pipeline as an inbound
 // handler and writes responses back through the pipeline context.
+//
+// Trust model: there is no authentication and no TLS. Session tokens are
+// bearer credentials and travel as plaintext over TCP, and any connected
+// peer may subscribe to any topic or call any registered action handler.
+// Deploy on a trusted network or terminate TLS in front of the server;
+// see README ("Deployment and trust model").
 type ProtocolHandler struct {
 	handleRequest RequestHandler
 	logger        *log.Logger
@@ -312,15 +318,17 @@ func (p *ProtocolHandler) touchSession(conn net.Conn) {
 // readRandom is swappable so tests can exercise the entropy-failure path.
 var readRandom = rand.Read
 
-// newSessionToken returns a random, unguessable session token.
-func newSessionToken() string {
+// newSessionToken returns a random, unguessable session token. The token
+// is a bearer credential — whoever holds it can resume the session and
+// its subscriptions — so a predictable fallback (clock-derived or
+// otherwise) would be a hijack, not a degraded mode: when the entropy
+// source is broken the handshake is refused instead.
+func newSessionToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := readRandom(b); err != nil {
-		// crypto/rand failing means the system entropy source is broken;
-		// an unpredictable token is a hardening feature, not a necessity
-		return fmt.Sprintf("s-%x", time.Now().UnixNano())
+		return "", fmt.Errorf("proto: session token unavailable: crypto/rand failed: %w", err)
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }
 
 // HandleRead expects message to be a decoded *Frame produced by FrameCodec
@@ -416,6 +424,12 @@ func (p *ProtocolHandler) handleHello(ctx handler.InboundContext, frame *Frame) 
 		return
 	}
 	res := p.attachSession(ctx.Conn(), req.Resume, req.Cursors)
+	if res.err != nil {
+		// a broken entropy source leaves no safe session token; refuse the
+		// handshake instead of issuing a predictable credential
+		ctx.Close(res.err)
+		return
+	}
 	// replay BEFORE the ack: when the client's Handshake returns it can
 	// rely on the catch-up already being on the wire. The resumed topics'
 	// publish gates are still held here, so publishers pinned on them can
@@ -469,6 +483,7 @@ type attachResult struct {
 	replay  [][]byte
 	floors  map[string]uint64
 	gates   []*publishGate
+	err     error
 }
 
 func (p *ProtocolHandler) attachSession(conn net.Conn, token string, cursors map[string]uint64) attachResult {
@@ -536,7 +551,13 @@ func (p *ProtocolHandler) attachSession(conn net.Conn, token string, cursors map
 		}
 	}
 
-	token = newSessionToken()
+	token, err := newSessionToken()
+	if err != nil {
+		// no safe token exists, so no session is registered: the caller
+		// refuses the handshake rather than run with a predictable
+		// credential
+		return attachResult{err: err}
+	}
 	ns := &session{conn: conn, topics: make(map[string]struct{})}
 	ns.lastSeen.Store(time.Now().UnixNano())
 	p.mu.Lock()

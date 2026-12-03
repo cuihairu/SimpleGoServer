@@ -2,13 +2,30 @@ package proto
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cuihairu/simplegoserver/pkg/handler"
 )
+
+// waitConnClosed reads the peer until the far end closes: data instead of
+// a close and a never-closed conn (deadline) both fail the test, so only
+// a genuine close satisfies it.
+func waitConnClosed(t *testing.T, peer net.Conn, msg string) {
+	t.Helper()
+	_ = peer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, err := peer.Read(make([]byte, 1))
+	if err == nil {
+		t.Fatalf("%s (peer received data instead of a close)", msg)
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("%s (peer was never closed)", msg)
+	}
+}
 
 type testError string
 

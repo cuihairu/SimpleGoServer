@@ -694,15 +694,74 @@ func TestSessionJanitorSweepsOnTick(t *testing.T) {
 	}
 }
 
-func TestNewSessionTokenFallsBackWithoutEntropy(t *testing.T) {
+func TestNewSessionTokenRejectsWithoutEntropy(t *testing.T) {
 	oldRead := readRandom
 	readRandom = func(b []byte) (int, error) { return 0, errors.New("no entropy") }
 	defer func() { readRandom = oldRead }()
 
-	token := newSessionToken()
-	if !strings.HasPrefix(token, "s-") {
-		t.Fatalf("token = %q, want the time-based fallback", token)
+	token, err := newSessionToken()
+	if err == nil {
+		t.Fatalf("token = %q, a broken entropy source must refuse to issue one", token)
 	}
+	if token != "" {
+		t.Fatalf("token = %q on failure, want an empty string", token)
+	}
+}
+
+// TestAttachSessionRegistersNothingWithoutEntropy pins the refusal at the
+// session layer: no safe token means no session is registered, so the
+// HELLO caller has nothing to hand out.
+func TestAttachSessionRegistersNothingWithoutEntropy(t *testing.T) {
+	oldRead := readRandom
+	readRandom = func(b []byte) (int, error) { return 0, errors.New("no entropy") }
+	defer func() { readRandom = oldRead }()
+
+	p := NewProtocolHandler(echoHandler)
+	t.Cleanup(func() { p.Close() })
+
+	serverSide, clientSide := net.Pipe()
+	t.Cleanup(func() {
+		_ = serverSide.Close()
+		_ = clientSide.Close()
+	})
+
+	res := p.attachSession(serverSide, "", nil)
+	if res.err == nil {
+		t.Fatal("a broken entropy source must refuse the fresh session")
+	}
+	p.mu.RLock()
+	registered := len(p.sessions)
+	p.mu.RUnlock()
+	if registered != 0 {
+		t.Fatalf("sessions = %d, a refused handshake must not register one", registered)
+	}
+}
+
+// TestHelloWithoutEntropyClosesConn pins the handshake-level refusal:
+// HELLO against a broken entropy source closes the connection instead of
+// issuing a clock-derived bearer token.
+func TestHelloWithoutEntropyClosesConn(t *testing.T) {
+	oldRead := readRandom
+	readRandom = func(b []byte) (int, error) { return 0, errors.New("no entropy") }
+	defer func() { readRandom = oldRead }()
+
+	p := NewProtocolHandler(echoHandler)
+	t.Cleanup(func() { p.Close() })
+
+	serverSide, clientSide := net.Pipe()
+	t.Cleanup(func() {
+		_ = serverSide.Close()
+		_ = clientSide.Close()
+	})
+
+	frame, err := EncodeJSON(HELLO, 1, "hello", &HelloRequest{Versions: []int{ProtocolVersion}})
+	if err != nil {
+		t.Fatalf("EncodeJSON(): %v", err)
+	}
+	p.HandleRead(&inboundContextStub{conn: serverSide}, frame)
+
+	// the stub's Close closed the server side: the client peer must see EOF
+	waitConnClosed(t, clientSide, "a refused handshake must close the connection")
 }
 
 // codecCtx is a minimal pipeline context for driving the FrameCodec
