@@ -15,7 +15,8 @@
 - [x] AUDIT-5-3 [P1] AsyncFuture 正常完成不释放派生 context → 执行器内存无界增长 — 802b61a，Do() 结果落定（锁外）即 f.cancel() 释放派生 ctx（WithCancel 子项不 cancel 会一直挂在父 registry，每 future ~115B 无界累积）；racing-Cancel 早退分支跳过（其 cancelWithErr 已释放）；IsCancelled 改双信号：构造期捕获的 parentDone（executor 停机等父级取消照旧报 true）+ rwMutex 保护的 cancelled 显式标志（Cancel/超时/完成后迟到 Cancel 照旧报 true），成功完成不再被误报为 cancelled；#nosec G118 注释补上 Do 释放路径（审查点名的枚举缺漏）；新增 TestDoReleasesDerivedContext / TestIsCancelledReportsParentShutdown / TestLateCancelStillFlipsIsCancelled（变异 1 去掉释放 → 泄漏断言 FAIL，变异 2 换回裸 ctx.Done 判定 → 误报断言 FAIL）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2456/2456）、gosec 0 告警
   - 证据:`internal/executor/async_future.go:38-62`（Do 释放）、`:113-127`（IsCancelled 双信号）
 
-- [ ] AUDIT-5-4 [P1] WeightedRoundRobinBalancer 活权重漂移 + Unregister 可使 totalWeight=0 → Next 取模零 panic
+- [x] AUDIT-5-4 [P1] WeightedRoundRobinBalancer 活权重漂移 + Unregister 可使 totalWeight=0 → Next 取模零 panic — 87350ca，新增 weights map[id]快照（Next 走查 / Register 增量 / Unregister 扣减只读快照，绝不读 live Weight()），镜像 weighted_random 的既有快照先例；Next 加 totalWeight<=0 拒绝守卫（公开 API 不可达，白盒构造覆盖并防未来改坏）；变异验证：Unregister 改扣 live → 漂移测试 totalWeight=0 FAIL，Next 改走 live → 负漂移测试 b 0/6000 FAIL；新增 TestWeightedRoundRobinUnregisterAfterDriftDoesNotPanic / NegativeDriftNotPinned / ReregisterAfterDrift / GuardsBrokenBookkeeping，旧 FallsBackOnDecayedWeights 改写为 IgnoresExternalDecay（钉住注册期分配不变）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2462/2462）、gosec 0 告警
+  - 证据:`internal/balancer/weighted_round_robin.go:20`（快照）、`:48`（守卫）、`:66-109`（Register/Unregister 算术）
 
 - [ ] AUDIT-5-5 [P1] IPHashingBalancer 虚节点哈希碰撞无处理 → 注销一个后端后 Next 永久返回零值(nil)且 nil error
 
