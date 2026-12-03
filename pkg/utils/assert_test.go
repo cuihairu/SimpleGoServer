@@ -5,15 +5,17 @@ import (
 	"testing"
 )
 
-// TestAssertWriteLength covers the write guard HeadHandler runs every
+// TestAssertWrite covers the write guard HeadHandler runs every
 // connection write through: a nil error passes silently, any error panics.
-func TestAssertWriteLength(t *testing.T) {
-	AssertWriteLength(3, nil) // must not panic
+// Short writes need no separate guard — the io.Writer contract turns them
+// into a non-nil error before they reach here.
+func TestAssertWrite(t *testing.T) {
+	AssertWrite(nil) // must not panic
 
 	defer func() {
 		if r := recover(); r == nil {
-			t.Fatal("a failed write must panic through AssertWriteLength")
+			t.Fatal("a failed write must panic through AssertWrite")
 		}
 	}()
-	AssertWriteLength(0, errors.New("broken pipe"))
+	AssertWrite(errors.New("broken pipe"))
 }

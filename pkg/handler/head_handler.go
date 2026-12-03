@@ -30,19 +30,25 @@ type Buffer interface {
 func (h HeadHandler) HandleWrite(ctx OutboundContext, message Message) {
 	switch m := message.(type) {
 	case []byte:
-		utils.AssertWriteLength(ctx.Conn().Write(m))
+		_, err := ctx.Conn().Write(m)
+		utils.AssertWrite(err)
 	case [][]byte:
 		var buffer bytes.Buffer
 		for _, b := range m {
-			utils.AssertWriteLength(buffer.Write(b))
+			_, err := buffer.Write(b)
+			utils.AssertWrite(err)
 		}
-		utils.AssertWriteLength(ctx.Conn().Write(buffer.Bytes()))
+		_, err := ctx.Conn().Write(buffer.Bytes())
+		utils.AssertWrite(err)
 	case Buffer:
-		utils.AssertWriteLength(ctx.Conn().Write(m.Bytes()))
+		_, err := ctx.Conn().Write(m.Bytes())
+		utils.AssertWrite(err)
 	case io.WriterTo:
-		utils.AssertWriteLength(m.WriteTo(ctx.Conn()))
+		_, err := m.WriteTo(ctx.Conn())
+		utils.AssertWrite(err)
 	case io.Reader:
-		utils.AssertWriteLength(io.Copy(ctx.Conn(), m))
+		_, err := io.Copy(ctx.Conn(), m)
+		utils.AssertWrite(err)
 	default:
 		panic(fmt.Errorf("unsupported type: %T", m))
 	}
