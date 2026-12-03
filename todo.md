@@ -33,7 +33,8 @@
 - [x] AUDIT-5-10 [P2] `utils.AssertWriteLength` 的 length 参数是死参数 — 声称的短写防护不存在 — `afa5808`，函数更名为 `utils.AssertWrite(err error)`（名实一致），删除从未被读取的 `len any` 死参数；文档注释说明为何无需单独检查长度（io.Writer 契约保证短写必返非 nil error，err 即完整信号）；head_handler.go 六个调用点同步改为 `_, err :=` + `AssertWrite(err)`；测试更名 TestAssertWrite 并补契约说明；变异验证：吞掉 panic 后测试 FAIL（`a failed write must panic through AssertWrite`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2481/2481）、gosec 0 告警
   - 证据:`pkg/utils/assert.go:3-11`（AssertWrite）、`pkg/handler/head_handler.go:30-50`（六调用点）、`pkg/utils/assert_test.go:9-20`
 
-- [ ] AUDIT-5-11 [P2] `Reactor.Stop()` 是半程关机: 不 CloseAll、不等待 handler → IdleTimeout=0 时 handler+fd 永久泄漏且静默
+- [x] AUDIT-5-11 [P2] `Reactor.Stop()` 是半程关机: 不 CloseAll、不等待 handler → IdleTimeout=0 时 handler+fd 永久泄漏且静默 — `8465960`，Stop() 改为委托 `ShutdownWithTimeout(0)`（零排水时间的五阶段：关 listener→立即强关所有 conn→cancel+停 worker 循环→AwaitDone 等待 handler 退出→OnShutdown），停在 conn.Read（IdleTimeout=0 无读 deadline）的 handler 被连接强关唤醒，fd 不再泄漏；新增 TestStopForceClosesOpenConnections（parkedHandler 在 HandleActive 裸 Read 阻塞，按服务端 RemoteAddr 键定位本连接的 handler——waitListening 的探测连接也会跑 initializer，且其注册可能晚于探测返回）；变异验证：还原旧半程 Stop 后测试 FAIL（`handler still parked after Stop returned — Stop force-closed nothing`）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2479/2479）、gosec 0 告警
+  - 证据:`pkg/reactor/reactor.go:268-277`（Stop 契约）、`pkg/reactor/lifecycle_test.go:87-175`（parkedHandler + 回归测试）
   - 证据:`pkg/reactor/reactor.go:232-238`
 
 - [ ] AUDIT-5-12 [P2] AddConn 的安全性注释陈述假不变量, 其后存在窄 fd 泄漏窗
