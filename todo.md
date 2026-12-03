@@ -3,6 +3,7 @@
 ## 对抗审查发现(2026-12-03)
 
 > 2026-12-03 外部对抗审查(只读,结论:需返工)。逐条带 file:line 证据;报告在旗舰 scratch `audit-reports/SimpleGoServer.md`。
+> **本区 16 条已闭环**（AUDIT-5-1…5-16 全部 [x]；派单书写 17 条，实际 todo 列 16 条，以 todo 实际清单为准）；docs 四页锚点已在终态 HEAD 重推导（`92d901f`，95 个唯一锚点 0 错位）。
 
 - [x] AUDIT-5-7 [P1] 注释语言铁律 FAIL(pkg/proto/frame.go:8-16 + pkg/reactor/options.go:9,9 行中文注释) — 29f1ecd，frame.go:8-16 与 options.go:9 全部译为英文；顺带清掉全仓其余中文注释（scripts/check-coverage.sh:12 引文、pnpm-workspace.yaml、.github/workflows/pages.yml、docs/.vitepress/check-links.mjs 注释与 operator 输出），grep '[一-鿿]' 现仅余 zh-locale 站点内容（docs/.vitepress/config.mts 中文导航）与测试数据（pkg/proto/json_test.go unicode 载荷），go build/vet/gofmt 净、go test ./scripts ./pkg/proto ./pkg/reactor ./cmd/server/... 全绿
 
