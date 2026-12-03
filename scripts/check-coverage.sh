@@ -9,8 +9,8 @@
 #
 # The unit of enforcement is the *package*, not the repo total. A repo-wide
 # total can hide a package at 60% behind a big package at 100%, and the
-# README makes a per-package promise ("每个包的语句覆盖率 100%"), so that
-# is exactly what is checked here.
+# README makes a per-package promise (100% statement coverage in every
+# package), so that is exactly what is checked here.
 #
 # Usage:
 #   scripts/check-coverage.sh                        # run tests, then gate

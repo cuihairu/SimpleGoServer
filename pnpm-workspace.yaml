@@ -1,11 +1,15 @@
-# pnpm 11+ 构建脚本默认全拒（依赖的 postinstall 一律不跑，且安装以失败退出）。
-# esbuild 的 postinstall 负责落位平台二进制，vite 构建必需，显式放行。
-# （同款放行见 JsonStream 的 pnpm-workspace.yaml。）
+# pnpm 11+ rejects build scripts by default (no dependency postinstall
+# runs, and installation fails when one is present).
+# esbuild's postinstall places the platform binary, which the vite build
+# requires, so it is explicitly allowed.
+# (The same allowance exists in JsonStream's pnpm-workspace.yaml.)
 allowBuilds:
   esbuild: true
-# Dependabot 4 条告警（vite GHSA-fx2h-pf6j-xcff/4w7w-66w2-5vf9/v6wh-96g9-6wx3 + esbuild GHSA-67mh-4wv8-2f99，
-# 全部 development scope）的修复线：vite >=6.4.3（自带 esbuild ^0.25.0 >= 0.24.3）。
-# vitepress 1.6.4 是 1.x 最新、peer 只认 vite ^5，故用 overrides 强制提升（build 实测兼容）。
+# Fix line for the four Dependabot advisories (vite
+# GHSA-fx2h-pf6j-xcff/4w7w-66w2-5vf9/v6wh-96g9-6wx3 + esbuild GHSA-67mh-4wv8-2f99,
+# all development scope): vite >=6.4.3 (bundles esbuild ^0.25.0 >= 0.24.3).
+# vitepress 1.6.4 is the latest 1.x and its peer range only accepts vite
+# ^5, so overrides forces the bump (build verified compatible).
 overrides:
   vite: ^6.4.3
   source-map-js: 1.2.2

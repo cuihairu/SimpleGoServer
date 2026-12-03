@@ -6,7 +6,7 @@ import (
 )
 
 type ServerOptions struct {
-	Multicore  bool // 是否使用多核
+	Multicore  bool // force NumWorkers to runtime.NumCPU() (use every core)
 	NumWorkers int
 	Listener   string
 	LockThread bool

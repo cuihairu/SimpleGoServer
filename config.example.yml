@@ -1,12 +1,12 @@
-# SimpleGoServer 服务端配置示例。
-# 启动：go run ./cmd/server --config config.example.yml
-# 同名键可用命令行 flag 覆盖：--host 0.0.0.0 --port 9090 ...
+# SimpleGoServer server configuration example.
+# Start: go run ./cmd/server --config config.example.yml
+# Same-named keys can be overridden by CLI flags: --host 0.0.0.0 --port 9090 ...
 server:
-  host: 127.0.0.1        # 监听地址
-  port: 8080             # 监听端口
-  network: tcp           # 网络类型
-  multicore: true        # 多核模式（Worker 数随 CPU 核心数）
-  numWorkers: 10         # Worker 数上限（超过 CPU 核心数会被压回；命令行 flag 为 --workers）
-  lockThread: true       # Worker 锁定 OS 线程
-  idleTimeout: 90s       # 静默连接回收（0 禁用；收到任何帧都会续期）
-  strictHello: false     # 要求首帧必须是 HELLO（严格握手）
+  host: 127.0.0.1        # listen address
+  port: 8080             # listen port
+  network: tcp           # network type
+  multicore: true        # multicore mode (worker count follows the CPU core count)
+  numWorkers: 10         # worker count cap (values above the CPU core count are clamped; CLI flag is --workers)
+  lockThread: true       # workers lock their OS thread
+  idleTimeout: 90s       # idle-connection reaping (0 disables; any received frame renews it)
+  strictHello: false     # require HELLO as the first frame (strict handshake)

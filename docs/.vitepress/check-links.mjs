@@ -1,44 +1,50 @@
 /**
- * 文档站内链完整性校验器（零依赖，仅用 Node 标准库）。移植自 JsonStream 的
- * 同名脚本，结构与校验范围一致：
+ * Docs-site internal-link integrity checker (zero dependencies, Node
+ * standard library only). Ported from the same-named script in JsonStream,
+ * with identical structure and validation scope:
  *
- *   1. docs/*.md 内的所有内链（跨页 /xxx、相对 .md、#锚点）
- *   2. README.md 内的本地相对链接（docs/*.md）与在线版链接（cuihairu.github.io）
- *   3. 其余外部链接 HTTP 状态
+ *   1. all internal links in docs/*.md (cross-page /xxx, relative .md, #anchors)
+ *   2. local relative links (docs/*.md) and online links (cuihairu.github.io)
+ *      inside README.md
+ *   3. HTTP status of the remaining external links
  *
- * 锚点真值取自构建产物 docs/.vitepress/dist/*.html 的 heading id
- *（VitePress 会在构建时把 h1/h2/h3 的标题文本转成 id）。
+ * Anchor truth comes from the heading ids in the build output
+ * docs/.vitepress/dist/*.html (VitePress turns h1/h2/h3 heading text into
+ * ids at build time).
  *
- * 用法：
- *   node docs/.vitepress/check-links.mjs        # 完整校验
- *   node docs/.vitepress/check-links.mjs --docs-only   # 只校验 docs 内链
- *   node docs/.vitepress/check-links.mjs --readme-only   # 只校验 README
+ * Usage:
+ *   node docs/.vitepress/check-links.mjs        # full check
+ *   node docs/.vitepress/check-links.mjs --docs-only   # docs internal links only
+ *   node docs/.vitepress/check-links.mjs --readme-only   # README only
  *
- * 退出码：0 全通过，1 存在断链。
+ * Exit code: 0 all pass, 1 broken links found.
  */
 
 import { readdirSync, readFileSync as readFsSync, statSync } from "node:fs";
 import { join, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(__dirname, "../..");      // 仓库根
+const ROOT = resolve(__dirname, "../..");      // repo root
 const DOCS = join(ROOT, "docs");
 const DIST = join(DOCS, ".vitepress", "dist");
 const README = join(ROOT, "README.md");
 
-// 本站自己的线上地址：README 的"文档站入口"指向它，而它是本 workflow 正在
-// 发布的产物——首次部署前它必然 404，用它来校验是循环依赖，故跳过 HTTP
-// 检查（内链是否可达由上面的 docs/README 本地链接校验覆盖）。
-// 注意大小写：Pages 项目站 URL 大小写敏感（小写形式实测 Site not found），
-// 必须用仓库名原样 SimpleGoServer。
+// This site's own live URL: the README's "docs site" entry points at it, and
+// it is the very artifact this workflow is publishing — it necessarily 404s
+// until the first deploy, so checking it is a circular dependency. Skip the
+// HTTP check for it (whether internal links resolve is already covered by the
+// docs/README local-link checks above).
+// Mind the casing: Pages project-site URLs are case-sensitive (the lowercase
+// form verifiably reports Site not found), so the repo name must be used
+// verbatim: SimpleGoServer.
 const SELF_PAGES_URL = "https://cuihairu.github.io/SimpleGoServer";
 
-// ---------- 工具 ----------
+// ---------- helpers ----------
 
 function collectMarkdownLinks(filePath) {
   const src = readFileSync(filePath, "utf-8");
   const links = [];
-  // 匹配 [text](url) 但排除图片 ![alt](src)
+  // match [text](url) but exclude images ![alt](src)
   const re = /(?<!\!)\[([^\]]*)\]\(([^)]+)\)/g;
   let m;
   while ((m = re.exec(src)) !== null) {
@@ -51,30 +57,30 @@ function readFileSync(p, enc) {
   return readFsSync(p, enc ?? "utf-8");
 }
 
-// ---------- 内链解析 ----------
+// ---------- internal-link resolution ----------
 
-// docs/*.md 中形如 /q1-design 的链接 → 映射到 docs/<name>.md
-// 形如 NOTES.md 的相对链接 → 相对源文件解析
+// links like /q1-design in docs/*.md -> mapped to docs/<name>.md
+// relative links like NOTES.md -> resolved against the source file
 function resolveDocLink(url, sourceFile) {
   if (url.startsWith("/")) {
-    // 去掉 base 前缀（线上 /simplegoserver/ -> 本地 /）
+    // strip the base prefix (live /simplegoserver/ -> local /)
     const path = url.replace(/^\/[^/]+\//, "/");
     return join(DOCS, path.slice(1) + ".md");
   }
-  // 相对链接（相对于源文件所在目录）
+  // relative link (relative to the source file's directory)
   return join(dirname(sourceFile), url);
 }
 
-// 收集 dist HTML 中所有 heading id
+// collect all heading ids in the dist HTML
 let anchorCache = null;
 function loadAnchors() {
   if (anchorCache) return anchorCache;
-  anchorCache = new Map(); // 文件名(小写无后缀) -> Set of ids
+  anchorCache = new Map(); // file name (lowercase, no extension) -> Set of ids
   const files = readdirSync(DIST).filter((f) => f.endsWith(".html") && f !== "404.html" && f !== "index.html");
   for (const f of files) {
     const html = readFileSync(join(DIST, f), "utf-8");
     const ids = new Set();
-    // 匹配 <h1 ... id="..."> 到 <h6 ... id="...">
+    // match <h1 ... id="..."> through <h6 ... id="...">
     const re = /<h[1-6][^>]*\sid="([^"]+)"/g;
     let m;
     while ((m = re.exec(html)) !== null) ids.add(m[1]);
@@ -84,17 +90,17 @@ function loadAnchors() {
 }
 
 function getAnchorsFor(file) {
-  // file 是 docs/foo.md 的绝对路径，找对应 dist 里的锚点
+  // file is the absolute path of docs/foo.md; find the matching dist anchors
   const base = relative(DOCS, file).replace(/\.md$/, "");
-  // 尝试直接键，也尝试小写（VitePress dist 保留大小写）
+  // try the direct key, then lowercase (VitePress dist preserves casing)
   const direct = anchorCache.get(base);
   if (direct) return direct;
-  // 尝试小写键（兜底，理论上不存在因为 dist 保留大小写）
+  // lowercase key as a fallback (should not exist since dist preserves casing)
   const lower = anchorCache.get(base.toLowerCase());
   return lower ?? new Set();
 }
 
-// ---------- 主校验 ----------
+// ---------- main checks ----------
 
 let ok = true;
 const errors = [];
@@ -106,7 +112,7 @@ function checkFileExists(p, label) {
     if (!s.isFile()) throw new Error("not a file");
     return true;
   } catch {
-    errors.push({ label, msg: `文件不存在: ${p}` });
+    errors.push({ label, msg: `file not found: ${p}` });
     ok = false;
     return false;
   }
@@ -115,45 +121,45 @@ function checkFileExists(p, label) {
 function checkAnchor(targetFile, anchor) {
   const anchors = getAnchorsFor(targetFile);
   if (!anchors.has(anchor)) {
-    errors.push({ label: `${targetFile}#${anchor}`, msg: `锚点 #${anchor} 不存在（候选: ${[...anchors].slice(0, 5).join(", ")}）` });
+    errors.push({ label: `${targetFile}#${anchor}`, msg: `anchor #${anchor} missing (candidates: ${[...anchors].slice(0, 5).join(", ")})` });
     ok = false;
   }
 }
 
 function verifyDocLinks() {
   const files = readdirSync(DOCS).filter((f) => f.endsWith(".md"));
-  const anchors = loadAnchors(); // 预热缓存
+  const anchors = loadAnchors(); // warm the cache
 
   for (const file of files) {
     const abs = join(DOCS, file);
     const links = collectMarkdownLinks(abs);
     for (const { url, line } of links) {
-      // 跳过纯外部链接
+      // skip purely external links
       if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:")) {
         externalUrls.add(url);
         continue;
       }
-      // 跳过 git+ 协议等
+      // skip git+ and other exotic protocols
       if (url.startsWith("git://") || url.startsWith("tel:")) continue;
 
-      // 解析锚点
+      // split off the anchor
       const [rawTarget, anchor] = url.split("#");
 
       if (rawTarget.startsWith("/")) {
-        // 跨页绝对链接
+        // cross-page absolute link
         const targetPath = resolveDocLink(rawTarget, abs);
         if (!checkFileExists(targetPath, `${file}:${line} ${rawTarget}`)) continue;
         if (anchor) checkAnchor(targetPath, anchor);
       } else if (rawTarget.endsWith(".md")) {
-        // 相对 .md 链接
+        // relative .md link
         const targetPath = join(dirname(abs), rawTarget);
         if (!checkFileExists(targetPath, `${file}:${line} ${rawTarget}`)) continue;
         if (anchor) checkAnchor(targetPath, anchor);
       } else if (rawTarget === "" || rawTarget === ".") {
-        // 同页锚点
+        // same-page anchor
         if (anchor) checkAnchor(abs, anchor);
       } else {
-        // 可能是片段或未知格式，跳过
+        // possibly a fragment or unknown format; skip
       }
     }
   }
@@ -172,16 +178,17 @@ function verifyReadmeLinks() {
     const [rawTarget, anchor] = url.split("#");
 
     if (rawTarget.startsWith("docs/") && rawTarget.endsWith(".md")) {
-      // 本地相对链接
+      // local relative link
       if (!checkFileExists(join(ROOT, rawTarget), `README:${line} ${rawTarget}`)) continue;
       if (anchor) checkAnchor(join(ROOT, rawTarget), anchor);
     }
-    // 其他本地相对链接（http-service/、examples/、config.example.yml）是
-    // 仓库路径不是站点页面，文件存在性由仓库自身与 Go 门禁保证，此处不查
+    // other local relative links (http-service/, examples/, config.example.yml)
+    // are repo paths, not site pages; their existence is guaranteed by the
+    // repo itself and the Go gates, so they are not checked here
   }
 }
 
-// ---------- HTTP 校验 ----------
+// ---------- HTTP checks ----------
 
 async function httpHead(url) {
   const client = url.startsWith("https") ? await import("node:https") : await import("node:http");
@@ -208,33 +215,34 @@ async function verifyExternal() {
     results.push(r);
     if (r.status >= 200 && r.status < 400) networkOk = true;
     if (r.status !== 200 && r.status !== 301 && r.status !== 302) {
-      // status 0 表示网络不可达（本环境 Node HTTP 栈受限），标记为跳过而非报错
+      // status 0 means the network was unreachable (the Node HTTP stack is
+      // restricted in this environment); mark it skipped rather than failed
       if (r.err) continue;
       errors.push({ label: url, msg: `HTTP ${r.status}` });
       ok = false;
     }
   }
   if (skippedSelf > 0) {
-    console.log(`  ⚠  跳过本站线上地址 ${skippedSelf} 条（${SELF_PAGES_URL}）：它是本 workflow 正在发布的产物，部署前必然 404\n`);
+    console.log(`  ⚠  skipped ${skippedSelf} self-pages URL(s) (${SELF_PAGES_URL}): the site is this workflow's own publish artifact and necessarily 404s before deploy\n`);
   }
   if (!networkOk && results.length > 0) {
-    console.log(`  ⚠  Node HTTP 栈不可达，外部链接跳过\n`);
+    console.log(`  ⚠  Node HTTP stack unreachable, external links skipped\n`);
   }
   return results;
 }
 
-// ---------- 报告 ----------
+// ---------- report ----------
 
 function report() {
-  console.log(`\n=== 链接校验 ===\n`);
-  console.log(`  校验文件: ${DOCS}/*.md + ${README}`);
-  console.log(`  外部链接: ${externalUrls.size} 条`);
-  console.log(`  锚点源:   ${DIST}/*.html\n`);
+  console.log(`\n=== link check ===\n`);
+  console.log(`  files:      ${DOCS}/*.md + ${README}`);
+  console.log(`  ext links:  ${externalUrls.size}`);
+  console.log(`  anchor src: ${DIST}/*.html\n`);
 
   if (errors.length === 0) {
-    console.log("✅ 全部链接通过，无死链、无错锚点、无 4xx/5xx。\n");
+    console.log("✅ all links pass: no dead links, no wrong anchors, no 4xx/5xx.\n");
   } else {
-    console.log(`❌ 发现 ${errors.length} 个问题：\n`);
+    console.log(`❌ found ${errors.length} problem(s):\n`);
     for (const e of errors) {
       console.log(`   [${e.label}] ${e.msg}`);
     }
@@ -244,7 +252,7 @@ function report() {
   return ok;
 }
 
-// ---------- 主 ----------
+// ---------- main ----------
 
 async function main() {
   const args = process.argv.slice(2);
@@ -259,7 +267,7 @@ async function main() {
     const passed = await verifyExternal();
     if (passed.length > 0) {
       const okCount = passed.filter((r) => r.status >= 200 && r.status < 400).length;
-      console.log(`  外部链接: ${okCount}/${passed.length} 可达\n`);
+      console.log(`  external: ${okCount}/${passed.length} reachable\n`);
     }
   }
 

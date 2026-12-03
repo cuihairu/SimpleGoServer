@@ -1,6 +1,8 @@
-# VitePress 文档站构建 + 部署 GitHub Pages（Pages 需以 "GitHub Actions" 为源，
-# 有 upload + deploy 两步产物才会真正发布，缺 deploy 步骤线上永远停在旧产物）。
-# 形态照搬 JsonStream 的 deploy-pages：PR 只校验不部署，push main 才发布。
+# VitePress docs-site build + GitHub Pages deploy (Pages must use "GitHub
+# Actions" as its source; the upload + deploy artifact pair is what actually
+# publishes — without the deploy step the live site stays on stale output).
+# Shape mirrors JsonStream's deploy-pages: PRs only validate, push to main
+# publishes.
 name: pages
 
 on:
@@ -18,10 +20,11 @@ on:
 
 permissions:
   contents: read
-  pages: write # deploy-pages 发布到 GitHub Pages
-  id-token: write # Pages OIDC 鉴权
+  pages: write # deploy-pages publishes to GitHub Pages
+  id-token: write # Pages OIDC auth
 
-# 部署串行：不打断进行中的部署（打断会留下半套产物）
+# Deploys are serialized: an in-flight deploy is not interrupted (cutting one
+# short leaves half the artifact set behind).
 concurrency:
   group: github-pages
   cancel-in-progress: false
@@ -41,17 +44,21 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      # VitePress build 自带死链检查：docs 内相对链接指到不存在的页面会直接失败，
-      # 这一步同时是文档链接的 CI 门禁。
+      # The VitePress build carries its own dead-link check: a docs-relative
+      # link pointing at a missing page fails the build directly, so this step
+      # doubles as the CI gate for doc links.
       - name: Build site
         run: pnpm build
-      # build 的死链检查抓不到的两类由本步补位：跨页 #锚点（对 dist 渲染产物的
-      # id= 真值校验）与路径大小写（Pages 敏感、macOS 开发机不敏感——仓库名
-      # SimpleGoServer 本身就是活例子，base 曾因 toLowerCase 全站资源 404）。
-      # 依赖上一步 build 产物，故必须排在其后。
+      # Two link classes the build's dead-link check cannot catch are covered
+      # here: cross-page #anchors (validated against the id= truth of the
+      # rendered dist output) and path casing (Pages is case-sensitive while
+      # a macOS dev box is not — the repo name SimpleGoServer is a live
+      # example: a toLowerCase base once 404'd every site asset).
+      # Depends on the previous build output, so it must run after it.
       - name: Check doc links
         run: pnpm check:links
-      # PR 只校验不部署：产物留给 push main 的部署 job
+      # PRs only validate, no deploy: the artifact is left for the push-to-main
+      # deploy job.
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5.0.0
@@ -59,7 +66,7 @@ jobs:
           path: docs/.vitepress/dist
 
   deploy:
-    # 只有 push main / 手动触发才真正发布
+    # Only push to main / manual dispatch actually publishes
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
