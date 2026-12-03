@@ -18,7 +18,12 @@ type IPHashingBalancer[T pkg.Backend] struct {
 	// tracked separately — Register dedupes on it and Unregister stays
 	// idempotent instead of driving size negative on unknown backends
 	members map[string]T
-	rwMutex sync.RWMutex
+	// id → the replica keys Register actually placed on the ring. Probe
+	// results must be remembered, not recomputed: an intervening register
+	// or unregister changes which probe slot is free, so Unregister
+	// replays the recorded keys and removes exactly what was placed.
+	vnodeKeys map[string][]string
+	rwMutex   sync.RWMutex
 }
 
 func NewIPHashingBalancer[T pkg.Backend](replicas int) *IPHashingBalancer[T] {
@@ -26,10 +31,11 @@ func NewIPHashingBalancer[T pkg.Backend](replicas int) *IPHashingBalancer[T] {
 		replicas = 3
 	}
 	return &IPHashingBalancer[T]{
-		circle:   make(map[uint32]T),
-		members:  make(map[string]T),
-		replicas: replicas,
-		rwMutex:  sync.RWMutex{},
+		circle:    make(map[uint32]T),
+		members:   make(map[string]T),
+		vnodeKeys: make(map[string][]string),
+		replicas:  replicas,
+		rwMutex:   sync.RWMutex{},
 	}
 }
 
@@ -47,7 +53,15 @@ func (I *IPHashingBalancer[T]) Next(key string) (T, error) {
 	if index == len(I.sortedHashList) {
 		index = 0
 	}
-	return I.circle[I.sortedHashList[index]], nil
+	// circle and sortedHashList are one-to-one by construction; walking
+	// forward keeps a future drift in that invariant from handing back a
+	// zero-value backend alongside a nil error
+	for step := 0; step < len(I.sortedHashList); step++ {
+		if backend, ok := I.circle[I.sortedHashList[(index+step)%len(I.sortedHashList)]]; ok {
+			return backend, nil
+		}
+	}
+	return backend, errors.New("ring has no resolvable replica")
 }
 
 // hashKey is fnv-1a over the key. fnv's Write is a pure computation that
@@ -64,15 +78,29 @@ func (I *IPHashingBalancer[T]) Register(backend T) error {
 	if _, ok := I.members[backend.Id()]; ok {
 		return nil
 	}
+	keys := make([]string, 0, I.replicas)
 	for i := 0; i < I.replicas; i++ {
-		replicaKey := backend.Id() + strconv.Itoa(i)
-		hash := hashKey(replicaKey)
-		I.circle[hash] = backend
-		I.sortedHashList = append(I.sortedHashList, hash)
+		// length-prefixed so no (id, i) pair can spell another pair's key:
+		// "x" + "10" and "x1" + "0" used to collide by construction
+		replicaKey := strconv.Itoa(len(backend.Id())) + ":" + backend.Id() + ":" + strconv.Itoa(i)
+		for {
+			hash := hashKey(replicaKey)
+			if _, taken := I.circle[hash]; !taken {
+				I.circle[hash] = backend
+				I.sortedHashList = append(I.sortedHashList, hash)
+				keys = append(keys, replicaKey)
+				break
+			}
+			// occupied by another backend's (or an earlier replica's)
+			// virtual node: probing here instead of overwriting is what
+			// keeps circle one-to-one with sortedHashList
+			replicaKey += "#"
+		}
 	}
 	sort.Slice(I.sortedHashList, func(i, j int) bool {
 		return I.sortedHashList[i] < I.sortedHashList[j]
 	})
+	I.vnodeKeys[backend.Id()] = keys
 	I.members[backend.Id()] = backend
 	I.size++
 	return nil
@@ -86,8 +114,7 @@ func (I *IPHashingBalancer[T]) Unregister(backend T) error {
 	if _, ok := I.members[backend.Id()]; !ok {
 		return nil
 	}
-	for i := 0; i < I.replicas; i++ {
-		replicaKey := backend.Id() + strconv.Itoa(i)
+	for _, replicaKey := range I.vnodeKeys[backend.Id()] {
 		hash := hashKey(replicaKey)
 		delete(I.circle, hash)
 		index := sort.Search(len(I.sortedHashList), func(i int) bool {
@@ -97,6 +124,7 @@ func (I *IPHashingBalancer[T]) Unregister(backend T) error {
 			I.sortedHashList = append(I.sortedHashList[:index], I.sortedHashList[index+1:]...)
 		}
 	}
+	delete(I.vnodeKeys, backend.Id())
 	delete(I.members, backend.Id())
 	I.size--
 	return nil

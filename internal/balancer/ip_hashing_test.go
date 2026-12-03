@@ -3,6 +3,7 @@ package balancer
 import (
 	"fmt"
 	"math/rand"
+	"sort"
 	"testing"
 )
 
@@ -95,5 +96,100 @@ func TestIPHashingBalancer_IterateVisitsEachBackendOnce(t *testing.T) {
 	})
 	if len(visited) != 2 || visited["a"] != 1 || visited["b"] != 1 {
 		t.Fatalf("Iterate visited %v, want exactly one visit per backend", visited)
+	}
+}
+
+// assertRingOneToOne fails unless every sortedHashList entry resolves in
+// circle and both hold the same count: the register/unregister paths
+// maintain that invariant, and Next's zero-backend leak is only reachable
+// through breaking it.
+func assertRingOneToOne(t *testing.T, b *IPHashingBalancer[*FakeBackend]) {
+	t.Helper()
+	if len(b.circle) != len(b.sortedHashList) {
+		t.Fatalf("ring one-to-one broken: circle holds %d, sortedHashList %d", len(b.circle), len(b.sortedHashList))
+	}
+	for _, hash := range b.sortedHashList {
+		if _, ok := b.circle[hash]; !ok {
+			t.Fatalf("sortedHashList entry %d has no circle mapping", hash)
+		}
+	}
+}
+
+// TestIPHashingAdjacentIdsStayOneToOne pins the audit's deterministic
+// collision family: with the old key derivation "x"+replica 10 and
+// "x1"+replica 0 spell the same key, one backend silently overwrites the
+// other's virtual node and the duplicate hash is appended twice.
+func TestIPHashingAdjacentIdsStayOneToOne(t *testing.T) {
+	b := NewIPHashingBalancer[*FakeBackend](12)
+	for _, id := range []string{"x", "x1", "x11", "x111"} {
+		if err := b.Register(NewFakeBackend(id, 1)); err != nil {
+			t.Fatalf("Register(%q): %v", id, err)
+		}
+	}
+	assertRingOneToOne(t, b)
+	if got := len(b.circle); got != 4*12 {
+		t.Fatalf("circle holds %d virtual nodes, want 48", got)
+	}
+}
+
+// TestIPHashingReplicaKeysCannotAlias pins the key derivation itself: the
+// length-prefixed key places the replica index where no other (id, i)
+// pair can spell it — the old bare concatenation let "x" replica 10 and
+// "x1" replica 0 produce the identical key "x10".
+func TestIPHashingReplicaKeysCannotAlias(t *testing.T) {
+	b := NewIPHashingBalancer[*FakeBackend](3)
+	if err := b.Register(NewFakeBackend("x", 1)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"1:x:0", "1:x:1", "1:x:2"}
+	for i, key := range b.vnodeKeys["x"] {
+		if key != want[i] {
+			t.Fatalf("vnodeKeys[\"x\"][%d] = %q, want %q", i, key, want[i])
+		}
+	}
+}
+
+// TestIPHashingRegisterProbesInsteadOfOverwriting seeds the ring with a
+// virtual node sitting exactly on the hash the "c" registrant's first
+// replica key produces, so the probe path (not a silent overwrite) is
+// what keeps both owners reachable — an overwrite steals the incumbent's
+// virtual node and leaves a duplicated sortedHashList entry that
+// Unregister cannot clean up.
+func TestIPHashingRegisterProbesInsteadOfOverwriting(t *testing.T) {
+	prev := NewFakeBackend("prev", 1)
+	b := NewIPHashingBalancer[*FakeBackend](3)
+	target := hashKey("1:c:0")
+	b.circle[target] = prev
+	b.sortedHashList = []uint32{target}
+	sort.Slice(b.sortedHashList, func(i, j int) bool { return b.sortedHashList[i] < b.sortedHashList[j] })
+	b.members["prev"] = prev
+	b.vnodeKeys["prev"] = []string{"1:prev:0"}
+
+	if err := b.Register(NewFakeBackend("c", 1)); err != nil {
+		t.Fatal(err)
+	}
+	assertRingOneToOne(t, b)
+	if owner := b.circle[target]; owner.Id() != "prev" {
+		t.Fatalf("the incumbent's virtual node was stolen by %q", owner.Id())
+	}
+	if probed := b.vnodeKeys["c"][0]; probed != "1:c:0#" {
+		t.Fatalf("c's first replica landed on %q, want the probed-away key", probed)
+	}
+}
+
+// TestIPHashingNextRefusesUnresolvableRing simulates the state the
+// one-to-one design makes unreachable (a sortedHashList entry with no
+// circle mapping), so a future edit that breaks the invariant fails with
+// an error instead of handing out a zero-value backend.
+func TestIPHashingNextRefusesUnresolvableRing(t *testing.T) {
+	b := &IPHashingBalancer[*FakeBackend]{
+		// a non-empty circle (so the no-replicas guard passes) whose
+		// entries are absent from the search list — both list slots miss
+		// and the walk must refuse instead of returning a zero backend
+		circle:         map[uint32]*FakeBackend{7: NewFakeBackend("a", 1)},
+		sortedHashList: []uint32{1, 2},
+	}
+	if _, err := b.Next("any-key"); err == nil || err.Error() != "ring has no resolvable replica" {
+		t.Fatalf("Next() err = %v, want the unresolvable-ring refusal", err)
 	}
 }
