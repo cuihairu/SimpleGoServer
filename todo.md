@@ -12,8 +12,8 @@
 - [x] AUDIT-5-2 [P1] 服务端响应写路径完全没有写超时: 停止读的客户端可永久钉死 handler goroutine + fd — d830184，ServerOptions 新增 WriteTimeout（0=关闭，镜像 IdleTimeout）；lifecycleConn 包装 Write：无外部 deadline 时 arm/write/clear writeTimeout，写失败即 Close 让 handler 下一次 read 解阻塞；已 arm 非 0 deadline 的写（proto.publishWriteTimeout 风扇出）直通不互相擦除（SetWriteDeadline 记录 deadlineArmed）；cmd/server 接 --writeTimeout flag（默认 10s）+ viper server.writeTimeout + config.example.yml 键，main_test 键表钉死同步；新增 TestLifecycleConnWriteBoundsUnguardedWrite / TestLifecycleConnWriteRespectsCallerDeadline / TestLifecycleConnWritePassthroughWhenDisabled / TestHandleConnectionBoundsResponseWrite（变异 1 去掉绑定 → 前者 goleak 抓到钉死 goroutine + watchdog FAIL，变异 2 忽略外部 deadline → caller-deadline 测试 FAIL）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2445/2445）、gosec 0 告警
   - 证据:`pkg/reactor/worker.go:285-322`
 
-- [ ] AUDIT-5-3 [P1] AsyncFuture 正常完成不释放派生 context → 执行器内存无界增长
-  - 证据:`internal/executor/async_future.go:22-49`
+- [x] AUDIT-5-3 [P1] AsyncFuture 正常完成不释放派生 context → 执行器内存无界增长 — 802b61a，Do() 结果落定（锁外）即 f.cancel() 释放派生 ctx（WithCancel 子项不 cancel 会一直挂在父 registry，每 future ~115B 无界累积）；racing-Cancel 早退分支跳过（其 cancelWithErr 已释放）；IsCancelled 改双信号：构造期捕获的 parentDone（executor 停机等父级取消照旧报 true）+ rwMutex 保护的 cancelled 显式标志（Cancel/超时/完成后迟到 Cancel 照旧报 true），成功完成不再被误报为 cancelled；#nosec G118 注释补上 Do 释放路径（审查点名的枚举缺漏）；新增 TestDoReleasesDerivedContext / TestIsCancelledReportsParentShutdown / TestLateCancelStillFlipsIsCancelled（变异 1 去掉释放 → 泄漏断言 FAIL，变异 2 换回裸 ctx.Done 判定 → 误报断言 FAIL）；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2456/2456）、gosec 0 告警
+  - 证据:`internal/executor/async_future.go:38-62`（Do 释放）、`:113-127`（IsCancelled 双信号）
 
 - [ ] AUDIT-5-4 [P1] WeightedRoundRobinBalancer 活权重漂移 + Unregister 可使 totalWeight=0 → Next 取模零 panic
 
