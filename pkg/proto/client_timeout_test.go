@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -141,5 +142,95 @@ func TestDialTimeoutReachesResilientDial(t *testing.T) {
 		}
 	default:
 		t.Fatal("dialAndHandshake never reached the dialer")
+	}
+}
+
+// wipeRecordingConn adds entry bookkeeping to stallConn: it records whether
+// a write deadline was armed at the moment a write entered the socket.
+type wipeRecordingConn struct {
+	stallConn
+	// entered carries one token per Write call, so the test can wait for a
+	// specific caller to be parked inside its write.
+	entered chan struct{}
+	// zeroSeen marks a write that entered with NO deadline armed — the
+	// smoking gun of one caller's deadline clear erasing another's arm.
+	zeroSeen atomic.Bool
+}
+
+func newWipeRecordingConn() *wipeRecordingConn {
+	return &wipeRecordingConn{
+		stallConn: stallConn{release: make(chan struct{}), read: make(chan struct{})},
+		entered:   make(chan struct{}, 4),
+	}
+}
+
+func (w *wipeRecordingConn) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	dl := w.wd
+	w.mu.Unlock()
+	if dl.IsZero() {
+		w.zeroSeen.Store(true)
+	}
+	select {
+	case w.entered <- struct{}{}:
+	default:
+	}
+	return w.stallConn.Write(p)
+}
+
+// TestConcurrentCallKeepsWriteDeadline pins the deadline discipline across
+// concurrent callers: A's deadline clear after its write fails must not
+// erase the deadline armed for B, which is queued on writeMu behind A.
+// With the clear issued outside writeMu, B could enter its socket write
+// with no deadline at all and park forever despite passing a timeout —
+// the "Call with timeout becomes a Call that never returns" wedge.
+func TestConcurrentCallKeepsWriteDeadline(t *testing.T) {
+	conn := newWipeRecordingConn()
+	c := NewClient(conn, nil)
+	defer c.Close()
+
+	const callTimeout = 120 * time.Millisecond
+
+	a := make(chan error, 1)
+	go func() { _, err := c.Call("a", "x", callTimeout); a <- err }()
+	// wait until A is parked inside its write, holding writeMu
+	select {
+	case <-conn.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first Call never reached its write")
+	}
+
+	b := make(chan error, 1)
+	go func() { _, err := c.Call("b", "x", callTimeout); b <- err }()
+	// give B its window to arm (and queue on writeMu) before A's deadline
+	// fires; B's deadline exceeds this sleep by far
+	time.Sleep(50 * time.Millisecond)
+
+	// A must fail with the deadline error; after this return, A's clear has
+	// landed, so any deadline state B relies on must be B's own
+	select {
+	case err := <-a:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("first Call returned %v; want the write deadline error", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("first Call with a timeout hung past 2s")
+	}
+
+	// B must neither park without a deadline nor hang: the deadline it
+	// relies on must be armed by B itself while holding writeMu
+	select {
+	case err := <-b:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("second Call returned %v; want its own write deadline error", err)
+		}
+	case <-time.After(2 * time.Second):
+		if conn.zeroSeen.Load() {
+			t.Fatal("second Call entered its write with the deadline wiped by the first caller's clear and hung")
+		}
+		t.Fatal("second Call with a timeout hung past 2s while the first caller's clear erased its deadline")
+	}
+	if conn.zeroSeen.Load() {
+		t.Fatal("a write entered the conn with no deadline armed while its caller requested a timeout")
 	}
 }

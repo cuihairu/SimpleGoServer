@@ -128,9 +128,36 @@ type ProtocolHandler struct {
 	// connTokens, so that map doubles as the handshake marker.
 	requireHello atomic.Bool
 
+	// writeGuards serializes the deadline-guarded direct writes (publish
+	// fan-out, resume replay) that reach the same connection from different
+	// goroutines: the write deadline is state on the conn, so arming it on
+	// one publisher's write and clearing it after another publisher's could
+	// erase a deadline a parked write is still relying on, and that write
+	// would then sit there holding its topic's publish gate until the peer
+	// gave up. Entries are dropped by HandleInactive, the guaranteed death
+	// notification for subscribed conns — after which the socket is closed,
+	// so any still-parked write fails promptly instead of wedging.
+	writeGuards sync.Map // net.Conn -> *sync.Mutex
+
 	closed     chan struct{}
 	closeOnce  sync.Once
 	sessionTTL time.Duration
+}
+
+// guardedWrite writes buf to conn under the connection's write guard with a
+// transient write deadline armed for the duration of that write only. Arm,
+// write and clear all sit inside the guard so a concurrent publisher of
+// another topic targeting the same connection can never wipe this write's
+// deadline (and so no write ever enters the conn without one).
+func (p *ProtocolHandler) guardedWrite(conn net.Conn, buf []byte) error {
+	gAny, _ := p.writeGuards.LoadOrStore(conn, &sync.Mutex{})
+	g := gAny.(*sync.Mutex)
+	g.Lock()
+	defer g.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(publishWriteTimeout))
+	_, err := conn.Write(buf)
+	_ = conn.SetWriteDeadline(time.Time{})
+	return err
 }
 
 // topicCacheSize bounds how many recent publishes are kept per topic for
@@ -413,12 +440,9 @@ func (p *ProtocolHandler) handleHello(ctx handler.InboundContext, frame *Frame) 
 // is presumably going away, and live publishes will reap it properly.
 func (p *ProtocolHandler) replayTo(conn net.Conn, replay [][]byte) {
 	for _, buf := range replay {
-		_ = conn.SetWriteDeadline(time.Now().Add(publishWriteTimeout))
-		if _, err := conn.Write(buf); err != nil {
-			_ = conn.SetWriteDeadline(time.Time{})
+		if err := p.guardedWrite(conn, buf); err != nil {
 			return
 		}
-		_ = conn.SetWriteDeadline(time.Time{})
 	}
 }
 
@@ -759,8 +783,9 @@ func (p *ProtocolHandler) topicOf(frame *Frame) (string, error) {
 
 // publishWriteTimeout bounds a single subscriber write inside Publish. A
 // subscriber that cannot keep up is dropped instead of stalling the
-// publisher forever.
-const publishWriteTimeout = 3 * time.Second
+// publisher forever. Swappable so a test can pin a short bound instead of
+// paying the real three seconds.
+var publishWriteTimeout = 3 * time.Second
 
 // publishGate serializes one topic's publish pipeline: everything between
 // sequence commit and subscriber fan-out runs inside the gate, so a
@@ -870,12 +895,7 @@ func (p *ProtocolHandler) Publish(topic string, payload any) (int, error) {
 	p.rememberPublish(topic, frame.Header.StreamId, buf)
 	delivered := 0
 	for _, conn := range members {
-		// transient deadline: cleared afterwards so normal response writes
-		// are not affected
-		_ = conn.SetWriteDeadline(time.Now().Add(publishWriteTimeout))
-		_, err := conn.Write(buf)
-		_ = conn.SetWriteDeadline(time.Time{})
-		if err != nil {
+		if err := p.guardedWrite(conn, buf); err != nil {
 			p.removeSubscriber(topic, conn)
 			continue
 		}
@@ -931,6 +951,7 @@ func (p *ProtocolHandler) HandleInactive(ctx handler.InactiveContext, ex handler
 			p.dropTopicCacheLocked(topic)
 		}
 	}
+	p.writeGuards.Delete(conn)
 }
 
 // Subscribers returns the current subscriber count of a topic.

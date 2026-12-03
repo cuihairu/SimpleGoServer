@@ -327,25 +327,30 @@ func (c *Client) roundTrip(t FrameType, respType FrameType, action string, data 
 	// lock must not stretch across slow socket writes.
 	c.mu.Unlock()
 	//
-	// The caller's timeout bounds the send too, armed before the lock: an
-	// unbounded write would wedge writeMu for every other caller the
-	// moment a peer stops reading, turning "Call with timeout" into
-	// "Call that never returns". Zero timeout keeps the documented
-	// wait-forever behavior.
+	// The caller's timeout bounds the send too. The write deadline is armed
+	// and cleared while holding writeMu: the deadline is state on the
+	// shared conn, so a clear issued outside the lock could erase the
+	// deadline a caller armed for a write that is parked in the socket
+	// right now, leaving that write unbounded — the very "Call with
+	// timeout" wedge this guard exists to prevent. Waiting for writeMu is
+	// still bounded, since every holder writes under its own deadline and
+	// therefore releases by timeout at the latest. Zero timeout keeps the
+	// documented wait-forever behavior.
+	c.writeMu.Lock()
 	if timeout > 0 {
 		_ = c.conn.SetWriteDeadline(time.Now().Add(timeout))
 	}
-	c.writeMu.Lock()
 	if msg.buf != nil {
 		// the common case: one buffer, no slice bookkeeping
 		_, err = c.conn.Write(msg.buf)
 	} else {
 		_, err = writeAll(c.conn, msg.bufs)
 	}
-	c.writeMu.Unlock()
 	if timeout > 0 {
 		_ = c.conn.SetWriteDeadline(time.Time{})
 	}
+	c.writeMu.Unlock()
+
 	// the write has consumed the buffer (success or failure), so the
 	// pooled bytes can go back; inbound pooling is deliberately absent
 	// here — see pool.go for why Response.Data's alias forbids it
