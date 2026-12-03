@@ -21,7 +21,8 @@
 - [x] AUDIT-5-5 [P1] IPHashingBalancer 虚节点哈希碰撞无处理 → 注销一个后端后 Next 永久返回零值(nil)且 nil error — 63eeab1，三重修：① replicaKey 改长度前缀 `len(id):id:i`（"x"+10 与 "x1"+0 不再拼出同一 key）；② Register 碰撞探测而非覆盖（占用即 `#` 重探，circle 与 sortedHashList 严格一对一，新增 vnodeKeys[id] 记录实际落环的 key，Unregister 按 recorded keys 精确回放清除，不再重算探测序列）；③ Next 对缺失映射沿环前走并兜底报错，绝不返回零值 backend+nil error；新增 6 个测试（一对一不变量/邻接 id 族/注销后存活环/探测不偷占/replicaKey 格式钉死/白盒不可解析环拒绝），变异验证：合成的旧行为变异体（歧义 key+覆盖）→ 邻接 id、注销存活、key 格式 3 测齐 FAIL，去探测变异体 → 探测测试 FAIL，去前走变异体 → 白盒拒绝测试 FAIL；go build/vet/gofmt、go test ./... -race、check-coverage 100%（2472/2472）、gosec 0 告警
   - 证据:`internal/balancer/ip_hashing.go:25`（vnodeKeys）、`:42-72`（Next 前走）、`:75-132`（Register 探测/Unregister 回放）
 
-- [ ] AUDIT-5-6 [P1] 文档锚点系统性漂移 + architecture.md:8 "every anchor below still resolves" 失实
+- [x] AUDIT-5-6 [P1] 文档锚点系统性漂移 + architecture.md:8 "every anchor below still resolves" 失实 — 427fea9，机械重定位而非照抄审查报告的行号（报告基于 cc3f241，其后 5-1~5-5 修复又移动了行）：提取 architecture/glossary 双语 4 文件全部 97 个 file:line 锚点逐条 sed 回读判定，uniform 映射 29 组 + 语境化替换（worker.go:263 双义→Load:267/Count:261，glossary:52 双义→Registry:127/adaptive 默认:67，client.go:266 双义→struct:47/KeepAlive:256）；漂移修复含 FrameCodec:1002/HandleRead:1049/HandleWrite:1079、ProtocolHandler:87/HandleRead:329/Publish:845、session:190/TTL:198/attachSession:474、replay cache:117/122/591、Client:47/KeepAlive:256/Close:461、resilient watch:444/reconnectLoop:466、frame HeaderSize:46、pool 空行锚点 pool.go:10→payloadClasses:36、strictHello 12→13（5-2 插键位移）、main.go:86→bindFlags:107；architecture.md:8 失实声明改为 `4b7191b`（锚点重定位，2026-12-03）如实口径；architecture.md:38 陈旧函数名 echoInitializer→Initializer（demo.go:33 实名，中英同步）；尾部空行/无关内容锚点扫描归零；pnpm check:links 通过；后续 5-8~5-16 代码修复若再移动被锚文件，收尾时重跑同款脚本复核
+  - 证据:`docs/architecture.md:8`、`docs/glossary.md:20-26`（重定位后的证据列）
 
 - [ ] AUDIT-5-8 [P2] `AddFirst(a, b)` 参数序与 `AddLast(a, b)` 相反, 且无文档无测试
   - 证据:`pkg/handler/linked_pipeline.go:94-102`
